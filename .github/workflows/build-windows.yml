@@ -1,9 +1,18 @@
 name: Build Windows
 
+# Roda a cada push na main e manualmente na aba Actions. Compila o
+# app Tauri no Windows e entrega o .exe como artifact, sem release.
+# Ao terminar, abre uma issue "[build] OK" ou "[build] FALHOU" com o
+# fim do log — é assim que o Muse acompanha o resultado e corrige
+# erros sem precisar de print da aba Actions.
 on:
   workflow_dispatch:
   push:
     branches: [main]
+
+permissions:
+  contents: read
+  issues: write
 
 jobs:
   build:
@@ -22,13 +31,12 @@ jobs:
       - name: Generate icon
         run: python scripts/make_icon.py
 
-      - name: Install frontend dependencies
-        working-directory: app
-        run: npm install
-
-      - name: Build (sem instalador por enquanto)
-        working-directory: app
-        run: npm run tauri build -- --no-bundle
+      - name: Install e build (sem instalador por enquanto)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd app
+          (npm install && npm run tauri build -- --no-bundle) 2>&1 | tee ../build.log
 
       - name: Upload exe
         uses: actions/upload-artifact@v4
@@ -36,3 +44,30 @@ jobs:
           name: roblox-account-manager-windows
           path: app/src-tauri/target/release/*.exe
           if-no-files-found: error
+
+      - name: Avisar sucesso
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "[build] OK ${{ github.sha }}" \
+            --body "Build Windows passou. Artifact roblox-account-manager-windows na run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+
+      - name: Avisar falha com log
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Build Windows falhou. Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            echo
+            echo '```'
+            tail -c 30000 build.log 2>/dev/null || echo "(sem build.log: falhou antes do passo de build)"
+            echo '```'
+          } > issue-body.md
+          gh issue create \
+            --title "[build] FALHOU ${{ github.sha }}" \
+            --body-file issue-body.md
