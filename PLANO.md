@@ -1,0 +1,138 @@
+# Roblox Account Manager novo — plano inicial
+
+Data: 2026-12-15
+Referências do Kaio: prints da interface do Real + repo antigo
+ic3w0lf22/Roblox-Account-Manager. Objetivo: um multi account manager
+moderno, com visual inspirado no Real (escuro, bege, cards), em Rust
+se possível.
+
+## O que foi conferido
+
+- O repo antigo é C#, está arquivado (sem manutenção) e usa licença
+  GPL-3.0. Ou seja: serve como referência de funcionalidades, mas
+  copiar código dele obriga a abrir o projeto novo na mesma licença.
+  Melhor reescrever do zero, limpo.
+- Funcionalidades dele que valem reaproveitar como ideia: grupos de
+  contas, ordenação, jogos favoritos/recentes, lista de servidores,
+  dados locais criptografados.
+- O próprio repo alerta: link `rbx-player` gerado pode ser usado por
+  outra pessoa para entrar como você e gastar Robux; e multi-cliente
+  foi citado por dev da Byfron como possível comportamento malicioso,
+  por isso lá vem desligado por padrão.
+- O catálogo awesome-muse-skills é enorme (milhares de skills). Não
+  precisa instalar nada dele agora: se um dia faltar uma skill
+  específica (ex.: Rust/Tauri), a gente escolhe uma, lê o SKILL.md
+  inteiro e só então importa — nunca o catálogo todo de uma vez.
+- Neste ambiente não há Rust instalado (sem `rustc`/`cargo`) e ele é
+  Linux. O protótipo de interface roda no navegador; o build final
+  para Windows precisa do PC do Kaio ou de CI (GitHub Actions
+  `windows-latest`).
+
+## Stack recomendada
+
+**Tauri 2** — backend em Rust + interface em HTML/CSS/TypeScript.
+
+- É o caminho mais rápido para chegar no visual dos prints (sidebar,
+  grid de cards, modal de adicionar conta) sem brigar com toolkit
+  gráfico.
+- Executável leve no Windows (usa o WebView2, já presente no sistema).
+- Rust cuida do que importa: arquivos locais, chamadas à API pública
+  do Roblox, abrir o cliente oficial, criptografia.
+
+Alternativas, se ele preferir Rust 100%:
+
+- `egui`/`eframe`: tudo Rust, mas card bonito, avatar redondo e modal
+  dão bem mais trabalho e o resultado fica menos parecido com o print.
+- `Slint`: meio-termo declarativo, visual bom, ecossistema menor.
+
+## Inventário de funções
+
+Pedido do Kaio em 2026-12-15: todas as funções do projeto original
+que forem possíveis. A tabela completa, função por função (original
++ prints do Real), com o que entra, o que entra adaptado e o que
+fica fora, está em `FUNCOES.md`. O protótipo v3 já mostra as telas
+de Accounts, Groups, Games e Options com essas funções possíveis.
+
+## Escopo seguro da v1
+
+- Organizar contas localmente: username, display name, user ID
+  público, avatar (API pública), grupo, favorito, última vez usada,
+  anotações.
+- Busca, filtro por grupo, ordenação, adicionar/remover/editar card.
+- Jogos favoritos/recentes por PlaceId e botão Launch abrindo o
+  cliente oficial do Roblox (login normal, pela janela oficial).
+- Dados só no PC do usuário, em JSON local. Nenhuma senha guardada.
+
+## Fora do escopo (não vou construir)
+
+- HWID Spoofer, gerador de contas e qualquer parte de executor/injeção.
+- Extração de cookie de sessão / auth ticket e login automático com
+  token guardado.
+- Bypass de multi-instância (abrir vários clientes ao mesmo tempo
+  furando a trava do Roblox).
+
+Isso protege as contas do Kaio (token vazado = conta roubada, como o
+próprio repo antigo alerta) e mantém o projeto dentro do uso normal.
+
+## Fases
+
+1. **Protótipo de interface** (`prototipo.html`) — visual no estilo
+   dos prints, contas fictícias, busca e modal funcionando. ← feito
+2. **Esqueleto Tauri** — janela, sidebar e grid reais, CRUD local em
+   JSON via comandos Rust.
+3. **API pública** — resolver username → user ID/avatar, validar conta
+   ao adicionar.
+4. **Launch + jogos** — favoritos/recentes por PlaceId, abrir cliente
+   oficial, fechar Roblox.
+5. **Empacotamento Windows** — instalador, ícone, build via GitHub
+   Actions, teste no PC do Kaio.
+
+## Decisões do Kaio (2026-12-15, prints novos)
+
+- **Tauri com Rust mesmo** (ou algo melhor, a meu critério): fechado
+  em Tauri 2. Esqueleto em `app/` — frontend reaproveitando o
+  protótipo e comandos Rust `load_accounts`, `save_accounts`,
+  `roblox_process_stats` e `open_roblox`. Ainda não compilado: aqui
+  não há Rust; primeiro build é no PC dele ou em CI Windows.
+- Ele quer não logar toda vez, ver no card quando a conta está
+  rodando no PC com RAM/CPU (print: 2,2 GB / 8,6%), backup
+  export/import criptografado com senha, opções do cliente e
+  controlar quanta RAM cada Roblox usa, pensando em 10+ contas a
+  ~1 GB cada.
+
+## O que entra, o que não entra — e por quê
+
+Entra:
+
+- **Card com RAM/CPU ao vivo** do cliente oficial rodando no PC
+  (leitura de processo via crate `sysinfo`; CPU% exige duas leituras
+  com intervalo, senão o número vem errado). Dot verde de "rodando".
+- **Options** no estilo dos prints: monitoramento, tray, volume,
+  backup export/import criptografado com senha e criptografia local
+  com senha mestra (Argon2id + XChaCha20-Poly1305) protegendo os
+  dados do manager. Protótipo v2 já mostra essa tela.
+- **Sessão sem relogar na conta atual**: quem mantém isso é o
+  próprio Roblox no PC depois do login oficial. O manager abre o
+  cliente e pronto.
+
+Não entra:
+
+- **Salvar senha do Roblox / cookie / auto cookie refresh / login
+  automático trocando de conta.** É exatamente o token que, vazado,
+  entrega a conta (alerta do repo antigo). Se ele quiser guardar
+  senhas, o caminho seguro é um gerenciador de senhas de verdade
+  (ex.: Bitwarden) e colar na janela oficial — não um campo nosso.
+- **Multi Roblox / multi-launch com join delay e recover de
+  instâncias**, nem **limite forçado de RAM por cliente** para rodar
+  10+ contas. Além do risco de ban que o próprio repo antigo cita,
+  tecnicamente limitar RAM não faz o cliente "usar 1 GB": um cliente
+  que naturalmente usa ~2,2 GB, capado em 1 GB, pagina sem parar ou
+  fecha com erro de memória. O que reduz consumo de verdade é
+  gráfico/resolução/FPS menores dentro do próprio jogo — e isso é
+  configuração do cliente oficial, não do manager.
+
+## Decisões pendentes do Kaio
+
+- Nome do app.
+- Ele topa testar o primeiro build no PC dele (instalar Rust +
+  Node) ou prefere que eu monte o build via GitHub Actions?

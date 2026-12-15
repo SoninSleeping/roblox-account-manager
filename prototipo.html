@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account Manager — protótipo v3</title>
+<style>
+  :root{
+    --bg:#12100d; --panel:#1a1712; --card:#201c16; --card2:#26211a;
+    --line:#322b21; --text:#f3ede2; --muted:#a89c88; --accent:#e8d5ae;
+    --accent-text:#241d12; --radius:14px; --green:#7fc97f;
+  }
+  *{box-sizing:border-box;margin:0;font-family:Inter,system-ui,Segoe UI,Roboto,sans-serif}
+  body{background:radial-gradient(900px 500px at 70% -10%,#2b2113 0,var(--bg) 55%);color:var(--text);min-height:100vh;display:flex}
+  aside{width:210px;flex:0 0 210px;border-right:1px solid var(--line);padding:22px 14px;display:flex;flex-direction:column;gap:6px;background:rgba(0,0,0,.25)}
+  aside h1{font-size:22px;margin:2px 8px 18px}
+  nav button{all:unset;cursor:pointer;padding:10px 12px;border-radius:10px;color:var(--muted);font-size:14px;display:block;width:100%}
+  nav button:hover{color:var(--text);background:var(--card)}
+  nav button.active{background:var(--card2);color:var(--text)}
+  .spacer{flex:1}
+  .close{all:unset;cursor:pointer;text-align:center;background:var(--accent);color:var(--accent-text);font-weight:700;border-radius:12px;padding:12px;font-size:14px}
+  main{flex:1;padding:26px 30px;min-width:0}
+  .top{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .top h2{font-size:24px}
+  .top small{display:block;color:var(--muted);font-weight:400;font-size:13px;margin-top:2px}
+  .search{margin-left:auto;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--text);width:260px;outline:none}
+  .search:focus{border-color:var(--accent)}
+  select{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px;color:var(--text)}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:16px;margin-top:24px}
+  .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:var(--radius);padding:22px 16px 16px;text-align:center;position:relative}
+  .avatar{width:74px;height:74px;border-radius:50%;margin:0 auto 12px;display:grid;place-items:center;font-size:28px;font-weight:800;color:var(--accent-text);position:relative}
+  .dot{position:absolute;right:2px;bottom:4px;width:15px;height:15px;border-radius:50%;background:var(--green);border:3px solid var(--card)}
+  .card h3{font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .card p{color:var(--muted);font-size:12px;margin:4px 0 10px}
+  .tag{display:inline-block;font-size:11px;color:var(--accent);border:1px solid var(--line);border-radius:999px;padding:2px 9px;margin-bottom:10px}
+  .stats{display:flex;gap:6px;justify-content:center;margin-bottom:12px;min-height:24px}
+  .chip{background:rgba(255,255,255,.06);border-radius:8px;padding:4px 9px;font-size:11.5px;color:var(--muted)}
+  .chip b{color:var(--text);font-weight:600}
+  .row{display:flex;gap:8px;margin-bottom:8px}
+  .icon{all:unset;cursor:pointer;flex:1;background:rgba(255,255,255,.05);border-radius:9px;padding:8px;color:var(--muted);font-size:13px}
+  .icon:hover{color:var(--text)}
+  .launch{all:unset;cursor:pointer;display:block;width:100%;background:var(--accent);color:var(--accent-text);font-weight:700;border-radius:10px;padding:11px;font-size:14px}
+  .launch:hover{filter:brightness(1.06)}
+  .add{border:1.5px dashed var(--line);background:transparent;color:var(--muted);cursor:pointer;border-radius:var(--radius);min-height:250px;font-size:15px}
+  .add:hover{color:var(--text);border-color:var(--accent)}
+  .add b{display:block;font-size:30px;font-weight:300;margin-bottom:8px}
+  dialog{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:18px;padding:26px;width:min(430px,92vw)}
+  dialog::backdrop{background:rgba(0,0,0,.65)}
+  dialog h3{font-size:19px} dialog p{color:var(--muted);font-size:13px;margin:4px 0 18px}
+  label{font-size:13px;font-weight:600;display:block;margin:14px 0 6px}
+  dialog input,dialog select{width:100%;background:#100e0b;border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--text);outline:none}
+  .note{font-size:12px;color:var(--muted);margin-top:12px;line-height:1.5}
+  .submit{all:unset;cursor:pointer;display:block;width:100%;text-align:center;background:var(--accent);color:var(--accent-text);font-weight:700;border-radius:12px;padding:13px;margin-top:20px}
+  #toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(80px);background:var(--accent);color:var(--accent-text);font-weight:600;padding:12px 20px;border-radius:12px;transition:.3s;opacity:0;z-index:9}
+  #toast.show{transform:translateX(-50%);opacity:1}
+  /* Options */
+  .section{margin-top:26px}
+  .section>h4{font-size:11px;letter-spacing:.14em;color:var(--muted);text-transform:uppercase;margin-bottom:10px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+  .opt{display:flex;align-items:center;gap:14px;padding:15px 18px;border-bottom:1px solid rgba(255,255,255,.04)}
+  .opt:last-child{border-bottom:none}
+  .opt .txt{flex:1}.opt b{font-size:14.5px;font-weight:600}
+  .opt small{display:block;color:var(--muted);font-size:12.5px;margin-top:2px;line-height:1.45}
+  .opt .val{color:var(--muted);font-size:13px;min-width:34px;text-align:right}
+  .switch{all:unset;cursor:pointer;width:46px;height:26px;border-radius:999px;background:#3a342a;position:relative;flex:0 0 46px;transition:.2s}
+  .switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#cfc6b4;transition:.2s}
+  .switch.on{background:var(--accent)}
+  .switch.on::after{left:23px;background:#fff}
+  input[type=range]{accent-color:var(--accent);width:150px}
+  .link{cursor:pointer}.link:hover{background:rgba(255,255,255,.03)}
+  .hidden{display:none}
+  @media(max-width:720px){aside{display:none}.search{width:100%;margin:0}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Roblox</h1>
+  <nav id="nav">
+    <button data-view="accounts" class="active">👤&nbsp; Accounts</button>
+    <button data-view="groups">👥&nbsp; Groups</button>
+    <button data-view="games">🎮&nbsp; Games</button>
+    <button data-view="options">⚙&nbsp; Options</button>
+  </nav>
+  <div class="spacer"></div>
+  <button class="close" onclick="toast('Protótipo: aqui fecharia o cliente oficial')">Fechar Roblox</button>
+</aside>
+
+<main>
+  <!-- ACCOUNTS -->
+  <section id="view-accounts">
+    <div class="top">
+      <h2>Accounts <small id="count"></small></h2>
+      <input class="search" id="search" placeholder="Buscar conta...">
+      <select id="sortBy" title="Ordenar">
+        <option value="manual">Ordem manual</option>
+        <option value="name">Nome</option>
+        <option value="recent">Último uso</option>
+      </select>
+      <select id="groupFilter">
+        <option value="">Todos os grupos</option>
+        <option>Principal</option><option>Alt</option><option>Storage</option>
+      </select>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+
+  <!-- GROUPS -->
+  <section id="view-groups" class="hidden">
+    <div class="top"><h2>Groups <small>Organização local das contas</small></h2></div>
+    <div class="grid" id="groupGrid"></div>
+  </section>
+
+  <!-- GAMES -->
+  <section id="view-games" class="hidden">
+    <div class="top"><h2>Games <small>Favoritos, recentes e servidores públicos</small></h2>
+      <input class="search" id="placeSearch" placeholder="PlaceId ou nome do jogo...">
+    </div>
+    <div class="section"><h4>Favoritos e recentes</h4><div class="panel" id="gameList"></div></div>
+    <div class="section"><h4>Servidores públicos (exemplo)</h4><div class="panel" id="serverList"></div></div>
+    <div class="section"><h4>Utilidades públicas</h4><div class="panel">
+      <div class="opt link" onclick="toast('Protótipo: abriria o Universe Viewer público')"><div class="txt"><b>Universe Viewer</b><small>Dados públicos do universo do jogo.</small></div><span>›</span></div>
+      <div class="opt link" onclick="toast('Protótipo: abriria o Outfit Viewer público')"><div class="txt"><b>Outfit Viewer</b><small>Ver outfit público de um username, sem vestir na conta.</small></div><span>›</span></div>
+      <div class="opt link" onclick="toast('Protótipo: abriria as configurações oficiais da conta')"><div class="txt"><b>Account Utilities</b><small>Atalho para as configurações oficiais no site do Roblox.</small></div><span>›</span></div>
+    </div></div>
+  </section>
+
+  <!-- OPTIONS -->
+  <section id="view-options" class="hidden">
+    <div class="top"><h2>Options <small>Preferências salvas localmente</small></h2></div>
+
+    <div class="section"><h4>Tema</h4><div class="panel">
+      <div class="opt"><div class="txt"><b>Cor de destaque</b>
+        <small>Editor de tema: troca o bege dos botões e destaques.</small></div>
+        <span>
+          <button class="icon" style="background:#e8d5ae" onclick="setAccent('#e8d5ae')">&nbsp;</button>
+          <button class="icon" style="background:#a8c3a0" onclick="setAccent('#a8c3a0')">&nbsp;</button>
+          <button class="icon" style="background:#9db4c8" onclick="setAccent('#9db4c8')">&nbsp;</button>
+          <button class="icon" style="background:#c8a2a2" onclick="setAccent('#c8a2a2')">&nbsp;</button>
+        </span></div>
+    </div></div>
+
+    <div class="section"><h4>Monitoramento</h4><div class="panel">
+      <div class="opt"><div class="txt"><b>Mostrar RAM e CPU no card</b>
+        <small>Quando o cliente oficial estiver rodando neste PC, o card mostra o consumo do processo em tempo real.</small></div>
+        <button class="switch on" onclick="toggle(this)"></button></div>
+      <div class="opt"><div class="txt"><b>Intervalo de atualização</b>
+        <small>Segundos entre cada leitura do processo.</small></div>
+        <input type="range" min="1" max="10" value="2" oninput="this.nextElementSibling.textContent=this.value+'s'"><span class="val">2s</span></div>
+      <div class="opt"><div class="txt"><b>Alertar consumo alto</b>
+        <small>Avisa se o cliente passar do limite abaixo — só alerta, sem forçar fechamento.</small></div>
+        <input type="range" min="1" max="8" step="0.5" value="3" oninput="this.nextElementSibling.textContent=this.value+' GB'"><span class="val">3 GB</span></div>
+    </div></div>
+
+    <div class="section"><h4>Cliente</h4><div class="panel">
+      <div class="opt"><div class="txt"><b>Roblox System Tray</b>
+        <small>Minimizar o manager para a bandeja ao fechar a janela.</small></div>
+        <button class="switch on" onclick="toggle(this)"></button></div>
+      <div class="opt"><div class="txt"><b>Volume do Roblox</b>
+        <small>Volume do cliente no Windows. Aplica na hora.</small></div>
+        <input type="range" min="0" max="100" value="100" oninput="this.nextElementSibling.textContent=this.value"><span class="val">100</span></div>
+    </div></div>
+
+    <div class="section"><h4>Backup</h4><div class="panel">
+      <div class="opt link" onclick="toast('Protótipo: exportaria backup criptografado com senha')"><div class="txt">
+        <b>Export all accounts</b><small>Arquivo de backup criptografado com senha (dados do manager, sem cookie de sessão).</small></div><span>›</span></div>
+      <div class="opt link" onclick="toast('Protótipo: importaria de um backup')"><div class="txt">
+        <b>Import from backup</b><small>Restaurar contas e configurações de um backup.</small></div><span>›</span></div>
+    </div></div>
+
+    <div class="section"><h4>Segurança</h4><div class="panel">
+      <div class="opt"><div class="txt"><b>Criptografia local</b>
+        <small>Dados do manager protegidos por uma senha mestra tua (Argon2id + XChaCha20-Poly1305).</small></div>
+        <button class="switch" onclick="toggle(this)"></button></div>
+      <div class="opt link" onclick="toast('Protótipo: trocaria a senha mestra')"><div class="txt">
+        <b>Trocar senha mestra</b><small>Atualiza a senha que protege os dados locais.</small></div><span>›</span></div>
+    </div></div>
+  </section>
+</main>
+
+<dialog id="modal">
+  <h3>Adicionar conta</h3>
+  <p>Salva só os dados públicos do perfil, localmente.</p>
+  <label>Username</label>
+  <input id="newUser" placeholder="Seu username do Roblox" autocomplete="off">
+  <label>Grupo</label>
+  <select id="newGroup"><option>Principal</option><option>Alt</option><option>Storage</option></select>
+  <label>Papel / aparelho</label>
+  <select id="newRole">
+    <option>Jogando · este PC</option><option>AFK · celular</option>
+    <option>AFK · outro aparelho</option><option>Storage</option><option>Reserva</option>
+  </select>
+  <p class="note">Sem guardar senha do Roblox e sem cookie de sessão: o login
+  continua na janela oficial, e a sessão que o próprio Roblox mantém no PC
+  é o que evita logar toda vez na conta atual.</p>
+  <button class="submit" id="confirmAdd">＋ Adicionar conta</button>
+</dialog>
+
+<div id="toast"></div>
+
+<script>
+const colors = ["#e8d5ae","#c9a86a","#a8c3a0","#9db4c8","#c8a2a2","#b7a6d9"];
+// running = cliente oficial aberto neste PC (no app real vem do Rust via sysinfo)
+let accounts = [
+  {name:"conta_principal", id:"000000001", group:"Principal", running:true,  ram:2.2, cpu:8.6, lastUsedDays:0, papel:"Jogando · este PC"},
+  {name:"alt_de_teste",    id:"000000002", group:"Alt",       running:false, lastUsedDays:3, papel:"AFK · celular"},
+  {name:"storage_itens",   id:"000000003", group:"Storage",   running:false, lastUsedDays:24, papel:"Storage"},
+  {name:"segunda_conta",   id:"000000004", group:"Alt",       running:false, lastUsedDays:9, papel:"Reserva"},
+];
+const grid = document.getElementById("grid");
+
+function toast(msg){
+  const t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  setTimeout(()=>t.classList.remove("show"), 2800);
+}
+function toggle(el){ el.classList.toggle("on"); toast("Preferência salva (protótipo)"); }
+
+function render(){
+  const q = document.getElementById("search").value.toLowerCase();
+  const g = document.getElementById("groupFilter").value;
+  let list = accounts.filter(a =>
+    a.name.toLowerCase().includes(q) && (!g || a.group === g));
+  const sort = document.getElementById("sortBy").value;
+  if (sort === "name")   list = [...list].sort((x,y)=>x.name.localeCompare(y.name));
+  if (sort === "recent") list = [...list].sort((x,y)=>(x.lastUsedDays??99)-(y.lastUsedDays??99));
+  document.getElementById("count").textContent =
+    accounts.length + " contas salvas (fictícias, só protótipo)";
+  grid.innerHTML = list.map((a,i)=>`
+    <article class="card">
+      <div class="avatar" style="background:${colors[i%colors.length]}">${a.name[0].toUpperCase()}
+        ${a.running ? '<span class="dot" title="Rodando neste PC"></span>' : ""}</div>
+      <h3>${a.name}</h3><p>ID ${a.id}</p>
+      <span class="tag">${a.group}${a.running ? " · rodando" : ""}</span>
+      <p>${a.papel ?? ""}</p>
+      <p>${a.lastUsedDays===0 ? "usada hoje" : "último uso há " + a.lastUsedDays + "d"}${a.lastUsedDays>=20 ? " ●" : ""}</p>
+      <div class="stats">${a.running
+        ? `<span class="chip">▦ <b>${a.ram.toFixed(1)} GB</b></span>
+           <span class="chip">◉ <b>${a.cpu.toFixed(1)}%</b> CPU</span>`
+        : `<span class="chip">fechado</span>`}</div>
+      <div class="row">
+        <button class="icon" title="Detalhes" onclick="toast('Detalhes de ${a.name}')">ⓘ</button>
+        <button class="icon" title="Favoritar" onclick="toggleFav('${a.name}')">${a.fav ? "★" : "☆"}</button>
+        <button class="icon" title="Remover" onclick="removeAccount('${a.name}')">🗑</button>
+      </div>
+      <button class="launch" onclick="toast('Protótipo: abriria o Roblox oficial para ${a.name}')">▶ Launch</button>
+    </article>`).join("") +
+    `<button class="add" onclick="document.getElementById('modal').showModal()"><b>＋</b>Add account</button>`;
+}
+function persist(){
+  try { localStorage.setItem("organizador-contas",
+    JSON.stringify(accounts.map(({running,ram,cpu,...rest})=>rest))); } catch {}
+}
+function toggleFav(name){
+  const a = accounts.find(x=>x.name===name); if(!a) return;
+  a.fav = !a.fav; persist(); render();
+}
+function removeAccount(name){
+  accounts = accounts.filter(a=>a.name!==name); persist(); render(); renderGroups();
+  toast(name + " removida do protótipo");
+}
+document.getElementById("confirmAdd").onclick = () => {
+  const name = document.getElementById("newUser").value.trim();
+  if(!name) return toast("Digita um username primeiro");
+  accounts.push({name, id:String(accounts.length+1).padStart(9,"0"),
+                 group:document.getElementById("newGroup").value,
+                 papel:document.getElementById("newRole").value,
+                 running:false, lastUsedDays:0});
+  persist(); renderGroups();
+  document.getElementById("newUser").value = "";
+  document.getElementById("modal").close(); render();
+  toast(name + " adicionada");
+};
+document.getElementById("search").oninput = render;
+document.getElementById("groupFilter").onchange = render;
+document.getElementById("sortBy").onchange = render;
+document.querySelectorAll("#nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#nav button").forEach(x=>x.classList.remove("active"));
+  b.classList.add("active");
+  ["accounts","groups","games","options"].forEach(v =>
+    document.getElementById("view-"+v).classList.toggle("hidden", b.dataset.view!==v));
+});
+// simula a leitura ao vivo de RAM/CPU do card rodando
+setInterval(()=>{
+  const a = accounts.find(x=>x.running); if(!a) return;
+  a.ram = Math.max(1.6, Math.min(2.8, a.ram + (Math.random()-.5)*.12));
+  a.cpu = Math.max(3,   Math.min(16,  a.cpu + (Math.random()-.5)*2.4));
+  render();
+}, 2000);
+render();
+function setAccent(c){
+  document.documentElement.style.setProperty("--accent", c);
+  toast("Tema atualizado (protótipo)");
+}
+function renderGroups(){
+  const groups = [...new Set(accounts.map(a=>a.group))];
+  document.getElementById("groupGrid").innerHTML = groups.map((g,i)=>`
+    <article class="card">
+      <div class="avatar" style="background:${colors[i%colors.length]}">${g[0]}</div>
+      <h3>${g}</h3>
+      <p>${accounts.filter(a=>a.group===g).length} conta(s)</p>
+      <button class="launch" onclick="toast('Protótipo: filtraria as contas de ${g}')">Ver contas</button>
+    </article>`).join("");
+}
+const games = [
+  {name:"Jogo favorito (exemplo)", placeId:"0000000001", kind:"★ favorito"},
+  {name:"Jogo recente (exemplo)",  placeId:"0000000002", kind:"recente"},
+];
+const servers = [
+  {id:"srv-a1", players:3,  max:12, ping:41},
+  {id:"srv-b2", players:7,  max:12, ping:58},
+  {id:"srv-c3", players:11, max:12, ping:73},
+];
+function renderGames(){
+  document.getElementById("gameList").innerHTML = games.map(g=>`
+    <div class="opt"><div class="txt"><b>${g.name}</b>
+      <small>${g.kind} · PlaceId ${g.placeId}</small></div>
+      <button class="icon" style="flex:0 0 auto;padding:8px 14px"
+        onclick="toast('Protótipo: abriria o Roblox oficial neste jogo')">▶ Entrar</button></div>`).join("");
+  document.getElementById("serverList").innerHTML =
+    [...servers].sort((a,b)=>a.players-b.players).map(sv=>`
+    <div class="opt"><div class="txt"><b>${sv.id}</b>
+      <small>${sv.players}/${sv.max} jogadores · ping ${sv.ping} ms</small></div>
+      <button class="icon" style="flex:0 0 auto;padding:8px 14px"
+        onclick="toast('Protótipo: entraria neste servidor pelo link oficial')">▶ Entrar</button></div>`).join("");
+}
+try {
+  const saved = JSON.parse(localStorage.getItem("organizador-contas") || "null");
+  if (Array.isArray(saved) && saved.length) { accounts = saved; render(); }
+} catch {}
+renderGroups(); renderGames();
+</script>
+</body>
+</html>
