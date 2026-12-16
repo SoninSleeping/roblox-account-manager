@@ -19,7 +19,7 @@ const MAX_ACCOUNTS: usize = 500;
 pub(crate) const MAX_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const MAX_ACCOUNTS_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PASSWORD_CHARS: usize = 1024;
-pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.2.1 (organizador local de contas)";
+pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.3.0 (organizador local de contas)";
 // Argon2id dos backups novos (v2): 64 MiB, 3 iterações, 1 lane —
 // acima do mínimo OWASP (19 MiB/2). Os parâmetros vão gravados no
 // arquivo; backups v1 (default da crate) continuam abrindo.
@@ -122,6 +122,16 @@ pub(crate) fn validate_open_url(raw: &str) -> Result<Url, String> {
         },
         _ => Err("esquema de URL não permitido".into()),
     }
+}
+
+/// Arquivos locais que o comando "apagar todos os dados" pode
+/// remover — e só eles. Nome exato, sem caminho: qualquer outra
+/// coisa na pasta de dados fica intocada (LGPD: exclusão de dados).
+pub(crate) const WIPE_FILE_NAMES: [&str; 3] =
+    ["accounts.json", "accounts.json.bak", "accounts.json.tmp"];
+
+pub(crate) fn is_wipe_file_name(name: &str) -> bool {
+    WIPE_FILE_NAMES.contains(&name)
 }
 
 fn check_len(value: &Option<String>, max: usize, field: &str) -> Result<(), String> {
@@ -485,5 +495,16 @@ mod tests {
         let v2 = encrypt_backup("senha-de-teste-123", vec![account("conta_nova")]).unwrap();
         assert!(v2.contains("\"version\": 2"));
         assert!(v2.contains("\"m_cost\""));
+    }
+
+    #[test]
+    fn wipe_only_touches_own_files() {
+        assert!(is_wipe_file_name("accounts.json"));
+        assert!(is_wipe_file_name("accounts.json.bak"));
+        assert!(is_wipe_file_name("accounts.json.tmp"));
+        assert!(!is_wipe_file_name("accounts.json.bak2"));
+        assert!(!is_wipe_file_name("../accounts.json"));
+        assert!(!is_wipe_file_name("outro.json"));
+        assert!(!is_wipe_file_name(""));
     }
 }

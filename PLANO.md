@@ -159,3 +159,11 @@ Argon2id gravados, v1 compatível), cache/cooldown de avatar,
 processo oficial por nome exato, erros genéricos, limites anti-DoS,
 lockfiles versionados. Skills novas do catálogo consultadas:
 security-pro-dev e sast-dast-pro.
+
+## Nota 2026-12-16 — Freefall fora do escopo
+
+Agente de voz/tela pra macOS (alternativa ao Skydive) avaliado a
+pedido do Kaio e não integrado: outro produto, novo, sem
+assinatura, com acesso a tela/microfone — contra o blueprint de
+privacidade deste organizador local. Detalhe em
+`docs/CONFORMIDADE.md`.

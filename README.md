@@ -38,6 +38,21 @@ Suba esta pasta para um repositório e rode manualmente o workflow
 workflow está em `.github/workflows/build-windows.yml` e compila
 sem instalador por enquanto (`--no-bundle`).
 
+## v0.3.0 (conformidade + UX)
+
+A partir dos prints que o Kaio trouxe: `docs/CONFORMIDADE.md`
+mapeia os 40 requisitos (LGPD/CDC/Marco Civil/segurança) item a
+item com status honesto; `PRIVACIDADE.md` e `TERMOS.md` curtos;
+Options ganhou "Sobre e privacidade" com portabilidade (backup
+criptografado) e botão "Apagar todos os dados locais" (exclusão
+LGPD, comando Rust com whitelist de arquivos). Licenças de
+terceiros em `docs/THIRD-PARTY-LICENSES.md`. UX/animação só com
+CSS/JS vanilla: stagger nos cards, hover com elevação, press
+feedback, modal a partir do clique, toast elástico, transição de
+abas, skeleton no avatar, foco visível, alvos maiores e respeito
+a `prefers-reduced-motion`. Freefall avaliado e fora do escopo
+(ver `docs/CONFORMIDADE.md`).
+
 ## v0.2.1 (auditoria de segurança)
 
 Hardening seguindo `docs/SEGURANCA-BLUEPRINT.md`; relatório completo

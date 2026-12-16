@@ -1,4 +1,4 @@
-// Backend Rust do gerenciador (v0.2.1).
+// Backend Rust do gerenciador (v0.3.0).
 // Regras permanentes: docs/SEGURANCA-BLUEPRINT.md (fronteira de
 // confiança, zero trust nos inputs, whitelist de URLs, zeroize).
 //
@@ -10,9 +10,9 @@
 mod logic;
 
 use logic::{
-    decrypt_backup, encrypt_backup, is_roblox_player, parse_accounts, valid_avatar_url,
-    valid_username, validate_accounts, validate_open_url, Account, ResolvedAccount,
-    MAX_ACCOUNTS_FILE_BYTES, USER_AGENT,
+    decrypt_backup, encrypt_backup, is_roblox_player, is_wipe_file_name, parse_accounts,
+    valid_avatar_url, valid_username, validate_accounts, validate_open_url, Account,
+    ResolvedAccount, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT, WIPE_FILE_NAMES,
 };
 use serde::Serialize;
 use std::io::Write as _;
@@ -102,6 +102,40 @@ fn save_accounts(app: tauri::AppHandle, accounts: Vec<Account>) -> Result<(), St
     }
     std::fs::rename(&tmp, &file)
         .map_err(|_| "não consegui finalizar o salvamento das contas".to_string())
+}
+
+/// Exclusão de dados (LGPD): apaga os arquivos locais do manager.
+/// Segurança de caminho: a pasta vem do Tauri (app_data_dir), os
+/// nomes são constantes validadas contra a whitelist e cada alvo
+/// precisa ser arquivo regular direto nessa pasta — symlink ou
+/// subpasta com o mesmo nome não é removido.
+#[tauri::command]
+fn wipe_local_data(app: tauri::AppHandle) -> Result<usize, String> {
+    let file = accounts_file(&app)?;
+    let dir = file
+        .parent()
+        .ok_or_else(|| "pasta de dados inválida".to_string())?
+        .to_path_buf();
+    let mut removed = 0usize;
+    for name in WIPE_FILE_NAMES {
+        if !is_wipe_file_name(name) {
+            continue;
+        }
+        let target = dir.join(name);
+        if target.parent() != Some(dir.as_path()) {
+            continue;
+        }
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) if meta.file_type().is_file() => {
+                std::fs::remove_file(&target)
+                    .map_err(|_| "não consegui apagar os dados locais".to_string())?;
+                removed += 1;
+            }
+            Ok(_) => {}  // symlink/pasta com esse nome: não toca
+            Err(_) => {} // não existe: nada a apagar
+        }
+    }
+    Ok(removed)
 }
 
 // ------------------------------------------------------------------
@@ -423,6 +457,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_accounts,
             save_accounts,
+            wipe_local_data,
             resolve_account,
             roblox_process_stats,
             close_roblox,

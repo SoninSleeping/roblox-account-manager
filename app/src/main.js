@@ -1,4 +1,4 @@
-// Frontend do organizador (v0.2.1).
+// Frontend do organizador (v0.3.0).
 // Blueprint de segurança: renderização só com createElement/
 // textContent/setAttribute — nenhuma inserção de HTML com dados dinâmicos.
 // No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
@@ -28,7 +28,8 @@ function daysAgo(n) {
 }
 function toast(msg, isError = false) {
   const t = document.getElementById("toast");
-  t.textContent = msg;
+  // Pico-fim: sucesso termina com confirmação visual clara.
+  t.textContent = isError || msg.includes("✓") ? msg : "✓ " + msg;
   t.classList.toggle("error", isError);
   t.classList.add("show");
   clearTimeout(toastTimer);
@@ -116,10 +117,13 @@ function avatarEl(a, i) {
   const box = el("div", "avatar");
   const initial = (a.name[0] || "?").toUpperCase();
   if (validAvatar(a.avatarUrl)) {
+    box.classList.add("loading"); // skeleton enquanto a skin carrega
     const img = document.createElement("img");
+    img.addEventListener("load", () => box.classList.remove("loading"));
     img.setAttribute("src", a.avatarUrl);
     img.setAttribute("alt", "Avatar de " + a.name);
     img.addEventListener("error", () => {
+      box.classList.remove("loading");
       img.remove();
       box.style.background = colors[0];
       box.prepend(document.createTextNode(initial));
@@ -136,7 +140,7 @@ function avatarEl(a, i) {
   }
   return box;
 }
-function render() {
+function render(animate = false) {
   const q = document.getElementById("search").value.toLowerCase();
   const g = document.getElementById("groupFilter").value;
   let list = accounts.filter(
@@ -154,7 +158,13 @@ function render() {
       days === null ? "sem uso registrado"
       : days === 0 ? "usada hoje"
       : "último uso há " + days + "d" + (days >= 20 ? " ●" : "");
-    const card = el("article", "card");
+    // Von Restorff: rodando/favorita se destaca das demais.
+    const card = el(
+      "article",
+      "card" + (a.running ? " is-running" : "") + (a.fav ? " is-fav" : "") +
+        (animate ? " enter" : "")
+    );
+    if (animate) card.style.setProperty("--i", Math.min(i, 12)); // stagger
     card.appendChild(avatarEl(a, i));
     card.appendChild(el("h3", null, a.displayName || a.name));
     card.appendChild(el("p", null, "@" + a.name + " · ID " + a.id));
@@ -276,7 +286,7 @@ document.addEventListener("click", async (ev) => {
   if (btn) {
     const { action, name } = btn.dataset;
     const a = accounts.find((x) => x.name === name);
-    if (action === "add") document.getElementById("modal").showModal();
+    if (action === "add") openModal("modal", ev);
     else if (action === "soon") toast("Em breve: " + name);
     else if (action === "filter-group") {
       document.getElementById("groupFilter").value = name;
@@ -373,6 +383,38 @@ document.getElementById("confirmAdd").onclick = async (ev) => {
   toast(a.name + " adicionada" + (a.avatarUrl ? " com avatar ✓" : ""));
 };
 
+function openModal(id, ev) {
+  const modal = document.getElementById(id);
+  if (ev?.clientX) {
+    // Origem do toque: cresce a partir de onde o usuário clicou.
+    modal.style.transformOrigin =
+      ev.clientX - window.innerWidth / 2 + window.innerWidth / 2 + "px " +
+      (ev.clientY - window.innerHeight / 2 + window.innerHeight / 2) + "px";
+  }
+  modal.classList.remove("pop");
+  void modal.offsetWidth; // reinicia a animação
+  modal.classList.add("pop");
+  modal.showModal();
+}
+
+// Apagar todos os dados locais (exclusão LGPD), com confirmação.
+document.getElementById("wipeData").onclick = async () => {
+  if (!confirm("Apagar TODAS as contas salvas neste PC? Não tem desfazer (não apaga conta do Roblox)."))
+    return;
+  if (!confirm("Tem certeza? Exporta um backup antes se quiser guardar os dados."))
+    return;
+  try {
+    if (isTauri) await invoke("wipe_local_data");
+    else localStorage.removeItem("organizador-contas");
+    accounts = [];
+    render(true);
+    renderGroups();
+    toast("Dados locais apagados");
+  } catch (e) {
+    toast("Não consegui apagar: " + errText(e), true);
+  }
+};
+
 // ------------------------------------------------------------------
 // Backup criptografado
 // ------------------------------------------------------------------
@@ -463,16 +505,23 @@ document.getElementById("backupFile").onchange = async (ev) => {
 // ------------------------------------------------------------------
 // Navegação, busca, sliders
 // ------------------------------------------------------------------
-document.getElementById("search").oninput = render;
-document.getElementById("groupFilter").onchange = render;
-document.getElementById("sortBy").onchange = render;
+document.getElementById("search").oninput = () => render(true);
+document.getElementById("groupFilter").onchange = () => render(true);
+document.getElementById("sortBy").onchange = () => render(true);
 document.querySelectorAll("#nav button").forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll("#nav button").forEach((x) => x.classList.remove("active"));
     b.classList.add("active");
-    ["accounts", "groups", "games", "options"].forEach((v) =>
-      document.getElementById("view-" + v).classList.toggle("hidden", b.dataset.view !== v)
-    );
+    ["accounts", "groups", "games", "options"].forEach((v) => {
+      const section = document.getElementById("view-" + v);
+      const show = b.dataset.view === v;
+      section.classList.toggle("hidden", !show);
+      if (show) {
+        section.classList.remove("view-enter");
+        void section.offsetWidth;
+        section.classList.add("view-enter");
+      }
+    });
   };
 });
 document.getElementById("ramAlert").oninput = (e) => {
@@ -528,7 +577,7 @@ async function boot() {
       render();
     }, 2000);
   }
-  render();
+  render(true);
   renderGroups();
   renderGames();
 }
