@@ -1,7 +1,7 @@
 [package]
 name = "roblox-account-manager"
-version = "0.1.0"
-description = "Gerenciador local de contas de Roblox (Tauri + Rust)"
+version = "0.2.0"
+description = "Organizador local de contas de Roblox (Tauri + Rust)"
 edition = "2021"
 
 [lib]
@@ -17,3 +17,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Leitura de processos (RAM/CPU do cliente oficial rodando no PC).
 sysinfo = "0.33"
+# HTTP leve (rustls) só pras APIs públicas oficiais do Roblox
+# (username -> id/avatar). Hosts fixos no código.
+ureq = { version = "2", features = ["json"] }
+# Backup criptografado: Argon2id + XChaCha20-Poly1305.
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+rand = "0.8"
+base64 = "0.22"

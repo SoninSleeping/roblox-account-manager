@@ -1,1 +1,45 @@
-{"$schema":"https://schema.tauri.app/config/2","app":{"security":{"csp":null},"windows":[{"height":760,"minHeight":600,"minWidth":900,"title":"Roblox Account Manager","width":1180}]},"build":{"beforeBuildCommand":"npm run build","beforeDevCommand":"npm run dev","devUrl":"http://localhost:1420","frontendDist":"../dist"},"bundle":{"active":false,"icon":["icons/icon.png","icons/icon.ico"],"targets":"all"},"identifier":"dev.kaio.roblox-account-manager","productName":"Roblox Account Manager","version":"0.1.0"}
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.rbxcdn.com; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.rbxcdn.com; connect-src ipc: http://ipc.localhost http://localhost:1420 ws://localhost:1420; object-src 'none'; base-uri 'none'"
+    },
+    "windows": [
+      {
+        "height": 760,
+        "minHeight": 600,
+        "minWidth": 900,
+        "title": "Roblox Account Manager",
+        "width": 1180
+      }
+    ]
+  },
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis"
+    ],
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "Kaio",
+    "shortDescription": "Organizador local de contas de Roblox",
+    "longDescription": "Organiza contas de Roblox localmente com dados publicos (avatar, grupo, papel/aparelho), mostra RAM/CPU do cliente oficial e faz backup criptografado. Sem senha do Roblox, sem cookie de sessao, sem multi-instancia.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "identifier": "dev.kaio.roblox-account-manager",
+  "productName": "Roblox Account Manager",
+  "version": "0.2.0"
+}

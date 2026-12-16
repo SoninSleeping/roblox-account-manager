@@ -136,3 +136,14 @@ Não entra:
 - Nome do app.
 - Ele topa testar o primeiro build no PC dele (instalar Rust +
   Node) ou prefere que eu monte o build via GitHub Actions?
+
+## v0.2.0 (2026-12-15)
+
+Leva de melhorias entregue: avatar/skin pública no card, CSP e
+escape de texto, persistência atômica com .bak, backup
+criptografado real, tray, abrir/fechar cliente oficial com
+confirmação, testes unitários, Dependabot, SECURITY.md e bundle
+NSIS preparado (workflow ainda gera só o .exe com --no-bundle;
+trocar a linha do workflow gera o instalador). Limites de sempre
+mantidos: sem multi-instância, cookie/senha, login automático ou
+cap de RAM.

@@ -1,0 +1,19 @@
+# Atualizações de dependências revisadas pelo dono do repositório.
+# Nada é mesclado automaticamente: cada PR é conferido antes.
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/app/src-tauri"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "npm"
+    directory: "/app"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

@@ -37,3 +37,29 @@ Suba esta pasta para um repositório e rode manualmente o workflow
 **Build Windows** na aba Actions; o `.exe` sai como artifact. O
 workflow está em `.github/workflows/build-windows.yml` e compila
 sem instalador por enquanto (`--no-bundle`).
+
+## v0.2.0
+
+- Avatar/skin real no card (APIs públicas oficiais do Roblox),
+  display name e ID resolvidos ao adicionar; botão ⟳ por conta e
+  "Atualizar avatares" pra todas.
+- Segurança: CSP restritiva, sem script inline, texto escapado,
+  validação completa no Rust, escrita atômica com `.bak` e
+  fallback se o JSON corromper.
+- Backup export/import criptografado de verdade (Argon2id +
+  XChaCha20-Poly1305, senha mínima de 8, nunca salva).
+- Bandeja do sistema (fechar minimiza; menu Abrir/Sair), botão
+  Abrir Roblox atualizando o último uso, fechar cliente oficial
+  com confirmação, erros em toast visível.
+- Testes unitários Rust (validações, roundtrip do backup,
+  compatibilidade com o `accounts.json` antigo), Dependabot e
+  `SECURITY.md`.
+- Bundle NSIS preparado (instalador por usuário, publisher e
+  descrições). Pra gerar o instalador no Actions, trocar no
+  workflow a linha do build de
+  `npm run tauri build -- --no-bundle` para `npm run tauri build`
+  e o `path` do artifact para
+  `app/src-tauri/target/release/bundle/nsis/*.exe`.
+  Assinatura de código (o que mais reduz alerta do SmartScreen/
+  Defender) exige certificado pago; sem ele, o aviso na primeira
+  abertura continua possível.

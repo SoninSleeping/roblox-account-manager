@@ -1,0 +1,495 @@
+// Frontend do organizador (v0.2.0).
+// No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
+// No navegador (protótipo), cai pra localStorage com contas fictícias.
+import { invoke } from "@tauri-apps/api/core";
+
+const isTauri = "__TAURI_INTERNALS__" in window;
+const colors = ["#e8d5ae", "#c9a86a", "#a8c3a0", "#9db4c8", "#c8a2a2", "#b7a6d9"];
+
+// Conta no frontend:
+// {name, displayName, id, avatarUrl, group, papel, fav, lastUsed,
+//  running, ram, cpu}
+let accounts = isTauri
+  ? []
+  : [
+      { name: "conta_principal", id: "000000001", group: "Principal", running: true, ram: 2.2, cpu: 8.6, papel: "Jogando · este PC", lastUsed: new Date().toISOString() },
+      { name: "alt_de_teste", id: "000000002", group: "Alt", running: false, papel: "AFK · celular", lastUsed: daysAgo(3) },
+      { name: "storage_itens", id: "000000003", group: "Storage", running: false, papel: "Storage", lastUsed: daysAgo(24) },
+      { name: "segunda_conta", id: "000000004", group: "Alt", running: false, papel: "Reserva", lastUsed: daysAgo(9) },
+    ];
+
+const grid = document.getElementById("grid");
+let toastTimer = null;
+
+function daysAgo(n) {
+  return new Date(Date.now() - n * 86400000).toISOString();
+}
+function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+function toast(msg, isError = false) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  t.classList.toggle("error", isError);
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), isError ? 5200 : 2800);
+}
+function errText(e) {
+  return typeof e === "string" ? e : e?.message || String(e);
+}
+function validAvatar(url) {
+  return typeof url === "string" && /^https:\/\/([a-z0-9-]+\.)*rbxcdn\.com\//i.test(url);
+}
+function lastUsedDays(a) {
+  if (!a.lastUsed) return null;
+  const d = Math.floor((Date.now() - new Date(a.lastUsed).getTime()) / 86400000);
+  return Number.isFinite(d) ? Math.max(0, d) : null;
+}
+
+// ------------------------------------------------------------------
+// Persistência
+// ------------------------------------------------------------------
+function toBackend(a) {
+  return {
+    username: a.name,
+    display_name: a.displayName ?? null,
+    user_id: /^\d+$/.test(a.id ?? "") ? Number(a.id) : null,
+    group: a.group,
+    favorite: !!a.fav,
+    last_used: a.lastUsed ?? null,
+    notes: a.notes ?? null,
+    role: a.papel ?? null,
+    device: a.device ?? null,
+    avatar_url: a.avatarUrl ?? null,
+  };
+}
+function fromBackend(a) {
+  return {
+    name: a.username,
+    displayName: a.display_name ?? null,
+    id: a.user_id != null ? String(a.user_id) : "—",
+    avatarUrl: a.avatar_url ?? null,
+    group: a.group,
+    fav: !!a.favorite,
+    lastUsed: a.last_used ?? null,
+    notes: a.notes ?? null,
+    papel: a.role ?? "",
+    device: a.device ?? null,
+    running: false,
+  };
+}
+async function persist() {
+  if (isTauri) {
+    try {
+      await invoke("save_accounts", { accounts: accounts.map(toBackend) });
+    } catch (e) {
+      toast("Não consegui salvar as contas: " + errText(e), true);
+    }
+  } else {
+    try {
+      localStorage.setItem(
+        "organizador-contas",
+        JSON.stringify(accounts.map(({ running, ram, cpu, ...rest }) => rest))
+      );
+    } catch {}
+  }
+}
+
+// ------------------------------------------------------------------
+// Render
+// ------------------------------------------------------------------
+function avatarHtml(a, i) {
+  const dot = a.running ? '<span class="dot" title="Rodando neste PC"></span>' : "";
+  if (validAvatar(a.avatarUrl)) {
+    return `<div class="avatar"><img src="${esc(a.avatarUrl)}" alt="Avatar de ${esc(a.name)}" data-avatar-img>${dot}</div>`;
+  }
+  return `<div class="avatar" style="background:${colors[i % colors.length]}">${esc((a.name[0] || "?").toUpperCase())}${dot}</div>`;
+}
+function render() {
+  const q = document.getElementById("search").value.toLowerCase();
+  const g = document.getElementById("groupFilter").value;
+  let list = accounts.filter(
+    (a) => a.name.toLowerCase().includes(q) && (!g || a.group === g)
+  );
+  const sort = document.getElementById("sortBy").value;
+  if (sort === "name") list = [...list].sort((x, y) => x.name.localeCompare(y.name));
+  if (sort === "recent")
+    list = [...list].sort((x, y) => (lastUsedDays(x) ?? 999) - (lastUsedDays(y) ?? 999));
+  document.getElementById("count").textContent =
+    accounts.length + " contas salvas" + (isTauri ? "" : " (fictícias, só protótipo)");
+  grid.innerHTML =
+    list
+      .map((a, i) => {
+        const days = lastUsedDays(a);
+        const lastTxt =
+          days === null ? "sem uso registrado"
+          : days === 0 ? "usada hoje"
+          : "último uso há " + days + "d" + (days >= 20 ? " ●" : "");
+        return `
+    <article class="card">
+      ${avatarHtml(a, i)}
+      <h3>${esc(a.displayName || a.name)}</h3>
+      <p>@${esc(a.name)} · ID ${esc(a.id)}</p>
+      <span class="tag">${esc(a.group)}${a.running ? " · rodando" : ""}</span>
+      <p>${esc(a.papel || "")}</p>
+      <p>${esc(lastTxt)}</p>
+      <div class="stats">${a.running
+        ? `<span class="chip">▦ <b>${(a.ram ?? 0).toFixed(1)} GB</b></span>
+           <span class="chip">◉ <b>${(a.cpu ?? 0).toFixed(1)}%</b> CPU</span>`
+        : `<span class="chip">fechado</span>`}</div>
+      <div class="row">
+        <button class="icon" title="Atualizar avatar/skin" data-action="refresh" data-name="${esc(a.name)}">⟳</button>
+        <button class="icon" title="Favoritar" data-action="fav" data-name="${esc(a.name)}">${a.fav ? "★" : "☆"}</button>
+        <button class="icon" title="Remover" data-action="remove" data-name="${esc(a.name)}">🗑</button>
+      </div>
+      <button class="launch" data-action="launch" data-name="${esc(a.name)}">▶ Abrir Roblox</button>
+    </article>`;
+      })
+      .join("") +
+    `<button class="add" data-action="add"><b>＋</b>Add account</button>`;
+  // Se a imagem do avatar falhar, volta pra inicial do nome.
+  grid.querySelectorAll("[data-avatar-img]").forEach((img) => {
+    img.addEventListener("error", () => {
+      const box = img.parentElement;
+      box.style.background = colors[0];
+      box.textContent = (img.alt.replace("Avatar de ", "")[0] || "?").toUpperCase();
+    });
+  });
+}
+function renderGroups() {
+  const groups = [...new Set(accounts.map((a) => a.group))];
+  document.getElementById("groupGrid").innerHTML = groups
+    .map(
+      (g, i) => `
+    <article class="card">
+      <div class="avatar" style="background:${colors[i % colors.length]}">${esc((g[0] || "?").toUpperCase())}</div>
+      <h3>${esc(g)}</h3>
+      <p>${accounts.filter((a) => a.group === g).length} conta(s)</p>
+      <button class="launch" data-action="filter-group" data-name="${esc(g)}">Ver contas</button>
+    </article>`
+    )
+    .join("");
+}
+const games = [
+  { name: "Jogo favorito (exemplo)", placeId: "0000000001", kind: "★ favorito" },
+  { name: "Jogo recente (exemplo)", placeId: "0000000002", kind: "recente" },
+];
+const servers = [
+  { id: "srv-a1", players: 3, max: 12, ping: 41 },
+  { id: "srv-b2", players: 7, max: 12, ping: 58 },
+  { id: "srv-c3", players: 11, max: 12, ping: 73 },
+];
+function renderGames() {
+  document.getElementById("gameList").innerHTML = games
+    .map(
+      (g) => `
+    <div class="opt"><div class="txt"><b>${esc(g.name)}</b>
+      <small>${esc(g.kind)} · PlaceId ${esc(g.placeId)}</small></div>
+      <button class="icon" style="flex:0 0 auto;padding:8px 14px" data-action="soon" data-name="abriria o Roblox oficial neste jogo">▶ Entrar</button></div>`
+    )
+    .join("");
+  document.getElementById("serverList").innerHTML = [...servers]
+    .sort((a, b) => a.players - b.players)
+    .map(
+      (sv) => `
+    <div class="opt"><div class="txt"><b>${esc(sv.id)}</b>
+      <small>${sv.players}/${sv.max} jogadores · ping ${sv.ping} ms</small></div>
+      <button class="icon" style="flex:0 0 auto;padding:8px 14px" data-action="soon" data-name="entraria neste servidor pelo link oficial">▶ Entrar</button></div>`
+    )
+    .join("");
+}
+
+// ------------------------------------------------------------------
+// Ações
+// ------------------------------------------------------------------
+async function resolveInto(a) {
+  const r = await invoke("resolve_account", { username: a.name });
+  a.name = r.username;
+  a.displayName = r.display_name ?? a.displayName ?? null;
+  a.id = String(r.user_id);
+  if (r.avatar_url) a.avatarUrl = r.avatar_url;
+  return r;
+}
+async function refreshAvatar(a, silent = false) {
+  if (!isTauri) return toast("Avatar real só no app instalado");
+  try {
+    await resolveInto(a);
+    await persist();
+    render();
+    if (!silent) toast("Avatar de " + a.name + " atualizado");
+    return true;
+  } catch (e) {
+    if (!silent) toast("Não consegui buscar o avatar: " + errText(e), true);
+    return false;
+  }
+}
+async function launch(a) {
+  a.lastUsed = new Date().toISOString();
+  if (isTauri) {
+    try {
+      await invoke("open_roblox", { placeId: null });
+      toast("Abrindo o Roblox oficial… (conta logada é a da sessão do PC)");
+    } catch (e) {
+      toast("Não consegui abrir o Roblox: " + errText(e), true);
+    }
+  } else {
+    toast("Protótipo: abriria o Roblox oficial para " + a.name);
+  }
+  await persist();
+  render();
+}
+document.addEventListener("click", async (ev) => {
+  const btn = ev.target.closest("[data-action]");
+  if (btn) {
+    const { action, name } = btn.dataset;
+    const a = accounts.find((x) => x.name === name);
+    if (action === "add") document.getElementById("modal").showModal();
+    else if (action === "soon") toast("Em breve: " + name);
+    else if (action === "filter-group") {
+      document.getElementById("groupFilter").value = name;
+      document.querySelector('[data-view="accounts"]').click();
+      render();
+    } else if (a && action === "fav") {
+      a.fav = !a.fav;
+      await persist();
+      render();
+    } else if (a && action === "remove") {
+      if (!confirm(`Remover ${a.name} do organizador? (não apaga a conta do Roblox)`)) return;
+      accounts = accounts.filter((x) => x.name !== name);
+      await persist();
+      render();
+      renderGroups();
+      toast(name + " removida");
+    } else if (a && action === "refresh") {
+      btn.textContent = "…";
+      await refreshAvatar(a);
+    } else if (a && action === "launch") {
+      await launch(a);
+    }
+    return;
+  }
+  const closeBtn = ev.target.closest("[data-close]");
+  if (closeBtn) document.getElementById(closeBtn.dataset.close).close();
+  const soon = ev.target.closest("[data-soon]");
+  if (soon) toast("Em breve: " + soon.dataset.soon);
+  const accent = ev.target.closest("[data-accent]");
+  if (accent) {
+    document.documentElement.style.setProperty("--accent", accent.dataset.accent);
+    toast("Tema atualizado");
+  }
+  const pref = ev.target.closest("[data-pref]");
+  if (pref) {
+    pref.classList.toggle("on");
+    toast("Preferência salva");
+  }
+});
+document.getElementById("refreshAvatars").onclick = async () => {
+  if (!isTauri) return toast("Avatar real só no app instalado");
+  if (!accounts.length) return toast("Nenhuma conta pra atualizar");
+  toast("Buscando avatares…");
+  let ok = 0;
+  for (const a of accounts) if (await refreshAvatar(a, true)) ok++;
+  render();
+  toast(`Avatares atualizados: ${ok}/${accounts.length}`, ok === 0);
+};
+document.getElementById("closeRoblox").onclick = async () => {
+  if (!isTauri) return toast("Protótipo: aqui fecharia o cliente oficial");
+  if (!confirm("Fechar o Roblox aberto neste PC?")) return;
+  try {
+    const n = await invoke("close_roblox");
+    toast(n ? `Roblox fechado (${n} processo${n > 1 ? "s" : ""})` : "Nenhum Roblox aberto neste PC");
+  } catch (e) {
+    toast("Não consegui fechar: " + errText(e), true);
+  }
+};
+document.getElementById("confirmAdd").onclick = async (ev) => {
+  const name = document.getElementById("newUser").value.trim();
+  if (!name) return toast("Digita um username primeiro", true);
+  if (accounts.some((a) => a.name.toLowerCase() === name.toLowerCase()))
+    return toast("Essa conta já está na lista", true);
+  const a = {
+    name,
+    id: "—",
+    group: document.getElementById("newGroup").value,
+    papel: document.getElementById("newRole").value,
+    running: false,
+    lastUsed: null,
+  };
+  ev.target.disabled = true;
+  if (isTauri) {
+    try {
+      await resolveInto(a);
+    } catch (e) {
+      toast("Adicionei sem avatar: " + errText(e), true);
+    }
+  }
+  ev.target.disabled = false;
+  accounts.push(a);
+  await persist();
+  document.getElementById("newUser").value = "";
+  document.getElementById("modal").close();
+  render();
+  renderGroups();
+  toast(a.name + " adicionada" + (a.avatarUrl ? " com avatar ✓" : ""));
+};
+
+// ------------------------------------------------------------------
+// Backup criptografado
+// ------------------------------------------------------------------
+let passwordResolve = null;
+function askPassword(title, hint, withConfirm) {
+  document.getElementById("passwordTitle").textContent = title;
+  document.getElementById("passwordHint").textContent = hint;
+  document.getElementById("passwordConfirmRow").style.display = withConfirm ? "" : "none";
+  document.getElementById("passwordInput").value = "";
+  document.getElementById("passwordConfirm").value = "";
+  const modal = document.getElementById("passwordModal");
+  modal.showModal();
+  document.getElementById("passwordInput").focus();
+  return new Promise((resolve) => {
+    passwordResolve = (value) => {
+      modal.close();
+      resolve(value);
+    };
+  });
+}
+document.getElementById("passwordOk").onclick = () => {
+  const pw = document.getElementById("passwordInput").value;
+  const confirmRow = document.getElementById("passwordConfirmRow").style.display !== "none";
+  if (pw.length < 8) return toast("Senha precisa de pelo menos 8 caracteres", true);
+  if (confirmRow && pw !== document.getElementById("passwordConfirm").value)
+    return toast("As senhas não conferem", true);
+  passwordResolve?.(pw);
+};
+document.getElementById("passwordModal").addEventListener("close", () => {
+  passwordResolve?.(null);
+  passwordResolve = null;
+});
+document.getElementById("exportBackup").onclick = async () => {
+  if (!isTauri) return toast("Backup criptografado só no app instalado");
+  if (!accounts.length) return toast("Nenhuma conta pra exportar", true);
+  const pw = await askPassword(
+    "Exportar backup",
+    "Escolhe uma senha pro arquivo. Sem ela ninguém abre o backup — e ela não fica salva em lugar nenhum.",
+    true
+  );
+  if (!pw) return;
+  try {
+    const content = await invoke("export_backup", {
+      password: pw,
+      accounts: accounts.map(toBackend),
+    });
+    const blob = new Blob([content], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "roblox-accounts-backup.json";
+    link.click();
+    URL.revokeObjectURL(url);
+    toast("Backup exportado ✓");
+  } catch (e) {
+    toast("Falha no backup: " + errText(e), true);
+  }
+};
+document.getElementById("importBackup").onclick = () => {
+  if (!isTauri) return toast("Backup criptografado só no app instalado");
+  document.getElementById("backupFile").click();
+};
+document.getElementById("backupFile").onchange = async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";
+  if (!file) return;
+  if (file.size > 5 * 1024 * 1024) return toast("Arquivo grande demais pra um backup", true);
+  const content = await file.text();
+  const pw = await askPassword("Importar backup", "Senha que foi usada ao exportar esse arquivo.", false);
+  if (!pw) return;
+  try {
+    const imported = await invoke("import_backup", { password: pw, content });
+    if (!confirm(`O backup tem ${imported.length} conta(s). Substituir as ${accounts.length} atuais?`))
+      return;
+    accounts = imported.map(fromBackend);
+    await persist();
+    render();
+    renderGroups();
+    toast("Backup importado ✓");
+  } catch (e) {
+    toast("Não consegui importar: " + errText(e), true);
+  }
+};
+
+// ------------------------------------------------------------------
+// Navegação, busca, sliders
+// ------------------------------------------------------------------
+document.getElementById("search").oninput = render;
+document.getElementById("groupFilter").onchange = render;
+document.getElementById("sortBy").onchange = render;
+document.querySelectorAll("#nav button").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll("#nav button").forEach((x) => x.classList.remove("active"));
+    b.classList.add("active");
+    ["accounts", "groups", "games", "options"].forEach((v) =>
+      document.getElementById("view-" + v).classList.toggle("hidden", b.dataset.view !== v)
+    );
+  };
+});
+document.getElementById("ramAlert").oninput = (e) => {
+  document.getElementById("ramAlertVal").textContent = e.target.value + " GB";
+};
+document.getElementById("volume").oninput = (e) => {
+  document.getElementById("volumeVal").textContent = e.target.value;
+};
+
+// ------------------------------------------------------------------
+// Boot + monitoramento
+// ------------------------------------------------------------------
+async function boot() {
+  if (isTauri) {
+    try {
+      const saved = await invoke("load_accounts");
+      accounts = saved.map(fromBackend);
+    } catch (e) {
+      toast("Não consegui carregar as contas salvas: " + errText(e), true);
+    }
+    const poll = async () => {
+      try {
+        const stats = await invoke("roblox_process_stats");
+        // O card "rodando" é o da conta com papel neste PC.
+        const target = accounts.find((a) => (a.papel || "").includes("este PC"));
+        for (const a of accounts) {
+          if (a === target && stats.length) {
+            a.running = true;
+            a.ram = stats[0].memory_bytes / 1e9;
+            a.cpu = stats[0].cpu_percent;
+          } else {
+            a.running = false;
+          }
+        }
+        render();
+      } catch (e) {
+        console.warn("stats indisponível", e);
+      }
+    };
+    poll();
+    setInterval(poll, 2000);
+  } else {
+    try {
+      const saved = JSON.parse(localStorage.getItem("organizador-contas") || "null");
+      if (Array.isArray(saved) && saved.length) accounts = saved;
+    } catch {}
+    // Simulação de RAM/CPU só no protótipo do navegador.
+    setInterval(() => {
+      const a = accounts.find((x) => x.running);
+      if (!a) return;
+      a.ram = Math.max(1.6, Math.min(2.8, (a.ram ?? 2.2) + (Math.random() - 0.5) * 0.12));
+      a.cpu = Math.max(3, Math.min(16, (a.cpu ?? 8) + (Math.random() - 0.5) * 2.4));
+      render();
+    }, 2000);
+  }
+  render();
+  renderGroups();
+  renderGames();
+}
+boot();
