@@ -1,6 +1,6 @@
 [package]
 name = "roblox-account-manager"
-version = "0.3.0"
+version = "0.4.0"
 description = "Organizador local de contas de Roblox (Tauri + Rust)"
 edition = "2021"
 

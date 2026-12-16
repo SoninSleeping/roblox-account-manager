@@ -9,7 +9,7 @@
 <body>
 <aside>
   <h1>Roblox</h1>
-  <div class="ver">Account Manager · v0.3.0</div>
+  <div class="ver">Account Manager · v0.4.0</div>
   <nav id="nav">
     <button data-view="accounts" class="active">👤&nbsp; Accounts</button>
     <button data-view="groups">👥&nbsp; Groups</button>
@@ -24,36 +24,41 @@
   <section id="view-accounts">
     <div class="top">
       <h2>Accounts <small id="count"></small></h2>
-      <input class="search" id="search" placeholder="Buscar conta...">
+      <input class="search" id="search" placeholder="Buscar conta... (Ctrl+K)" aria-label="Buscar conta">
       <select id="sortBy" title="Ordenar">
         <option value="manual">Ordem manual</option>
         <option value="name">Nome</option>
         <option value="recent">Último uso</option>
       </select>
-      <select id="groupFilter">
-        <option value="">Todos os grupos</option>
-        <option>Principal</option><option>Alt</option><option>Storage</option>
-      </select>
+      <select id="groupFilter" aria-label="Filtrar por grupo"></select>
+      <button class="icon refresh-btn" id="importUsers" title="Adicionar vários usernames de uma vez">＋ Importar</button>
       <button class="icon refresh-btn" id="refreshAvatars" title="Buscar de novo o avatar/skin de todas as contas">⟳ Avatares</button>
     </div>
     <div class="grid" id="grid"></div>
   </section>
 
   <section id="view-groups" class="hidden">
-    <div class="top"><h2>Groups <small>Organização local das contas</small></h2></div>
+    <div class="top"><h2>Groups <small>Organização local das contas</small></h2>
+      <input class="search" id="newGroupName" placeholder="Nome do grupo novo..." maxlength="40" aria-label="Nome do grupo novo">
+      <button class="icon refresh-btn" id="createGroup">＋ Criar grupo</button>
+    </div>
     <div class="grid" id="groupGrid"></div>
   </section>
 
   <section id="view-games" class="hidden">
-    <div class="top"><h2>Games <small>Favoritos, recentes e servidores públicos</small></h2>
-      <input class="search" id="placeSearch" placeholder="PlaceId ou nome do jogo...">
+    <div class="top"><h2>Games <small>Busca, favoritos, recentes e servidores públicos</small></h2>
+      <input class="search" id="placeSearch" placeholder="Nome do jogo ou PlaceId..." aria-label="Buscar jogo por nome ou PlaceId">
+      <button class="icon refresh-btn" id="searchGame">Buscar</button>
     </div>
+    <div class="section"><h4>Resultados da busca</h4><div class="panel" id="searchResults"></div></div>
     <div class="section"><h4>Favoritos e recentes</h4><div class="panel" id="gameList"></div></div>
-    <div class="section"><h4>Servidores públicos (exemplo)</h4><div class="panel" id="serverList"></div></div>
-    <div class="section"><h4>Utilidades públicas</h4><div class="panel">
-      <div class="opt link" data-soon="Universe Viewer público"><div class="txt"><b>Universe Viewer</b><small>Dados públicos do universo do jogo.</small></div><span>›</span></div>
-      <div class="opt link" data-soon="Outfit Viewer público"><div class="txt"><b>Outfit Viewer</b><small>Ver outfit público de um username, sem vestir na conta.</small></div><span>›</span></div>
-      <div class="opt link" data-soon="configurações oficiais da conta"><div class="txt"><b>Account Utilities</b><small>Atalho para as configurações oficiais no site do Roblox.</small></div><span>›</span></div>
+    <div class="section"><h4 id="serverTitle">Servidores públicos</h4><div class="panel" id="serverList"></div></div>
+    <div class="section"><h4>Servidor privado (VIP)</h4><div class="panel">
+      <div class="opt"><div class="txt"><b>Entrar por link VIP</b>
+        <small>Cola o link oficial do servidor privado. Ele é validado e remontado no app, sem guardar o código.</small></div>
+        <input class="search vip" id="vipLink" placeholder="https://www.roblox.com/games/..." aria-label="Link do servidor privado">
+        <button class="icon game-enter" id="joinVip">▶ Entrar</button></div>
+      <div class="opt link" id="officialSettings"><div class="txt"><b>Configurações oficiais da conta</b><small>Abre a página oficial no site do Roblox.</small></div><span>›</span></div>
     </div></div>
   </section>
 
@@ -74,19 +79,19 @@
     <div class="section"><h4>Monitoramento</h4><div class="panel">
       <div class="opt"><div class="txt"><b>Mostrar RAM e CPU no card</b>
         <small>Quando o cliente oficial estiver rodando neste PC, o card da conta “este PC” mostra o consumo do processo em tempo real.</small></div>
-        <button class="switch on" data-pref="monitor"></button></div>
+        <button class="switch on" data-setting="showStats" role="switch" aria-label="Mostrar RAM e CPU no card"></button></div>
       <div class="opt"><div class="txt"><b>Alertar consumo alto</b>
         <small>Avisa se o cliente passar do limite — só alerta, sem forçar fechamento.</small></div>
-        <input type="range" id="ramAlert" min="1" max="8" step="0.5" value="3"><span class="val" id="ramAlertVal">3 GB</span></div>
+        <input type="range" id="ramAlert" min="1" max="8" step="0.5" value="3" aria-label="Limite de alerta de RAM"><span class="val" id="ramAlertVal">3 GB</span></div>
+      <div class="opt"><div class="txt"><b>Intervalo de monitoramento</b>
+        <small>De quantos em quantos segundos lê RAM/CPU do cliente.</small></div>
+        <input type="range" id="pollSecs" min="1" max="10" step="1" value="2" aria-label="Intervalo de monitoramento"><span class="val" id="pollSecsVal">2s</span></div>
     </div></div>
 
     <div class="section"><h4>Cliente</h4><div class="panel">
       <div class="opt"><div class="txt"><b>Bandeja do sistema (tray)</b>
-        <small>Fechar a janela minimiza o manager pra bandeja; sair de verdade é pelo menu da bandeja (Abrir / Sair). Já ativo.</small></div>
-        <button class="switch on" data-pref="tray"></button></div>
-      <div class="opt"><div class="txt"><b>Volume do Roblox</b>
-        <small>Volume do cliente no Windows (em breve).</small></div>
-        <input type="range" id="volume" min="0" max="100" value="100"><span class="val" id="volumeVal">100</span></div>
+        <small>Ligado: fechar a janela minimiza pra bandeja. Desligado: fechar sai do app de verdade.</small></div>
+        <button class="switch on" data-setting="closeToTray" role="switch" aria-label="Fechar pra bandeja"></button></div>
     </div></div>
 
     <div class="section"><h4>Backup criptografado</h4><div class="panel">
@@ -97,7 +102,7 @@
     </div></div>
 
     <div class="section"><h4>Sobre e privacidade</h4><div class="panel">
-      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.3.0</b>
+      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.4.0</b>
         <small>App pessoal, sem afiliação com a Roblox Corporation. Teus dados ficam só neste PC: nenhum servidor, nenhuma telemetria, nenhum cookie. A única rede é consultar as APIs públicas oficiais do Roblox pra buscar avatar/skin e display name pelo username. Sem senha do Roblox e sem cookie de sessão — login sempre na janela oficial, respeitando os Termos de Uso do Roblox.</small></div></div>
       <div class="opt"><div class="txt"><b>Portabilidade dos teus dados</b>
         <small>Exporta tudo num arquivo teu pelo backup criptografado acima e importa onde quiser. O arquivo é teu, a senha é tua, nada passa por servidor.</small></div></div>
@@ -108,22 +113,39 @@
 </main>
 
 <dialog id="modal">
-  <h3>Adicionar conta</h3>
+  <h3 id="modalTitle">Adicionar conta</h3>
   <p>Busca avatar/skin, display name e ID nas APIs públicas do Roblox e salva só localmente.</p>
   <label>Username</label>
   <input id="newUser" placeholder="Seu username do Roblox" autocomplete="off" maxlength="20">
   <label>Grupo</label>
-  <select id="newGroup"><option>Principal</option><option>Alt</option><option>Storage</option></select>
+  <select id="newGroup"></select>
   <label>Papel / aparelho</label>
   <select id="newRole">
     <option>Jogando · este PC</option><option>AFK · celular</option>
     <option>AFK · outro aparelho</option><option>Storage</option><option>Reserva</option>
   </select>
+  <label>Notas (opcional)</label>
+  <textarea id="newNotes" rows="2" maxlength="500" placeholder="Ex.: conta do evento, não mexer nos itens..."></textarea>
   <p class="note">Sem guardar senha do Roblox e sem cookie de sessão: o login
   continua na janela oficial, e a sessão que o próprio Roblox mantém no PC
   é o que evita logar toda vez na conta atual.</p>
   <button class="submit" id="confirmAdd">＋ Adicionar conta</button>
   <button class="cancel" data-close="modal">Cancelar</button>
+</dialog>
+
+<dialog id="importModal">
+  <h3>Importar usernames</h3>
+  <p>Um username por linha (máx. 50). Busca avatar/skin de cada um com pausa entre as consultas.</p>
+  <textarea id="importText" rows="8" placeholder="conta_um&#10;conta_dois&#10;conta_tres"></textarea>
+  <label>Grupo</label>
+  <select id="importGroup"></select>
+  <label>Papel / aparelho</label>
+  <select id="importRole">
+    <option>Jogando · este PC</option><option>AFK · celular</option>
+    <option>AFK · outro aparelho</option><option>Storage</option><option>Reserva</option>
+  </select>
+  <button class="submit" id="confirmImport">Importar contas</button>
+  <button class="cancel" data-close="importModal">Cancelar</button>
 </dialog>
 
 <dialog id="passwordModal">

@@ -38,6 +38,24 @@ Suba esta pasta para um repositório e rode manualmente o workflow
 workflow está em `.github/workflows/build-windows.yml` e compila
 sem instalador por enquanto (`--no-bundle`).
 
+## v0.4.0 (games de verdade + settings que persistem)
+
+Recomendação aplicada: a tela Games saiu do exemplo — busca por nome
+(omni-search pública) ou PlaceId, ícone/jogadores reais, favoritos e
+recentes persistidos, servidores públicos ordenados do mais vazio pro
+mais cheio com entrar direto no servidor, e Join VIP por link oficial
+validado e remontado no Rust. Options deixou de ser decorativa: tema,
+intervalo de monitoramento, limite de alerta de RAM, fechar pra
+bandeja e mostrar RAM/CPU persistem em `app-state.json` (escrita
+atômica, validação no Rust), com alerta quando a RAM passa do limite
+e quando o cliente fecha. Contas ganharam edição (grupo/papel/notas),
+grupos criáveis/renomeáveis/excluíveis, importação de vários usernames,
+busca por display name/grupo/notas, Ctrl+K e aria-labels. Caçada de
+falhas: abertura de URL no Windows trocou `cmd /C start` por rundll32
+(sem shell, `&` de servidor/VIP não vira separador de comando),
+poll só re-renderiza quando algo muda, contraste do texto secundário
+subiu e os itens decorativos (volume, utilidades "em breve") saíram.
+
 ## v0.3.0 (conformidade + UX)
 
 A partir dos prints que o Kaio trouxe: `docs/CONFORMIDADE.md`

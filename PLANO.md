@@ -167,3 +167,14 @@ pedido do Kaio e não integrado: outro produto, novo, sem
 assinatura, com acesso a tela/microfone — contra o blueprint de
 privacidade deste organizador local. Detalhe em
 `docs/CONFORMIDADE.md`.
+
+
+## v0.4.0 (2026-12-16)
+
+Games reais (busca omni-search/PlaceId, favoritos/recentes,
+servidores públicos, Join VIP validado), settings persistentes em
+`app-state.json` com alertas de RAM/fechamento, edição de conta,
+grupos de verdade, importação em lote de usernames, atalhos e nova
+passada de auditoria. Pendências conhecidas: instalador NSIS depende
+da linha do workflow, assinatura de código é paga, nome final do app
+segue sem decisão.

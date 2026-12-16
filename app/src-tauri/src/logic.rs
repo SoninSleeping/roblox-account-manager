@@ -19,7 +19,7 @@ const MAX_ACCOUNTS: usize = 500;
 pub(crate) const MAX_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const MAX_ACCOUNTS_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PASSWORD_CHARS: usize = 1024;
-pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.3.0 (organizador local de contas)";
+pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.4.0 (organizador local de contas)";
 // Argon2id dos backups novos (v2): 64 MiB, 3 iterações, 1 lane —
 // acima do mínimo OWASP (19 MiB/2). Os parâmetros vão gravados no
 // arquivo; backups v1 (default da crate) continuam abrindo.
@@ -127,8 +127,14 @@ pub(crate) fn validate_open_url(raw: &str) -> Result<Url, String> {
 /// Arquivos locais que o comando "apagar todos os dados" pode
 /// remover — e só eles. Nome exato, sem caminho: qualquer outra
 /// coisa na pasta de dados fica intocada (LGPD: exclusão de dados).
-pub(crate) const WIPE_FILE_NAMES: [&str; 3] =
-    ["accounts.json", "accounts.json.bak", "accounts.json.tmp"];
+pub(crate) const WIPE_FILE_NAMES: [&str; 6] = [
+    "accounts.json",
+    "accounts.json.bak",
+    "accounts.json.tmp",
+    "app-state.json",
+    "app-state.json.bak",
+    "app-state.json.tmp",
+];
 
 pub(crate) fn is_wipe_file_name(name: &str) -> bool {
     WIPE_FILE_NAMES.contains(&name)
@@ -199,6 +205,262 @@ pub(crate) fn is_roblox_player(name: &str) -> bool {
 
 /// RAM/CPU dos processos do cliente oficial rodando neste PC.
 /// É só leitura/monitoramento — não limita, não injeta, não altera
+
+// ------------------------------------------------------------------
+// Settings, grupos e jogos (app-state.json)
+// ------------------------------------------------------------------
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Settings {
+    #[serde(default = "default_accent")]
+    pub accent: String,
+    #[serde(default = "default_true")]
+    pub show_stats: bool,
+    #[serde(default = "default_poll_secs")]
+    pub poll_secs: u32,
+    #[serde(default = "default_ram_alert_gb")]
+    pub ram_alert_gb: f32,
+    #[serde(default = "default_true")]
+    pub close_to_tray: bool,
+}
+fn default_accent() -> String {
+    "#e8d5ae".into()
+}
+fn default_true() -> bool {
+    true
+}
+fn default_poll_secs() -> u32 {
+    2
+}
+fn default_ram_alert_gb() -> f32 {
+    3.0
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            accent: default_accent(),
+            show_stats: true,
+            poll_secs: 2,
+            ram_alert_gb: 3.0,
+            close_to_tray: true,
+        }
+    }
+}
+pub(crate) fn validate_settings(mut s: Settings) -> Result<Settings, String> {
+    // Cor só em #rrggbb: nada de CSS arbitrário vindo do frontend.
+    let hex = s.accent.strip_prefix('#').unwrap_or("");
+    if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("cor de destaque inválida".into());
+    }
+    s.accent = format!("#{}", hex.to_lowercase());
+    if !(1..=30).contains(&s.poll_secs) {
+        return Err("intervalo de monitoramento inválido (1-30s)".into());
+    }
+    if !s.ram_alert_gb.is_finite() || !(0.5..=16.0).contains(&s.ram_alert_gb) {
+        return Err("limite de alerta de RAM inválido".into());
+    }
+    Ok(s)
+}
+
+pub(crate) fn validate_group_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 40 || name.chars().any(|c| c.is_control()) {
+        return Err("nome de grupo inválido (1-40 caracteres)".into());
+    }
+    Ok(name.to_string())
+}
+pub(crate) fn validate_groups(groups: Vec<String>) -> Result<Vec<String>, String> {
+    if groups.len() > 50 {
+        return Err("máximo de 50 grupos".into());
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for g in groups {
+        let g = validate_group_name(&g)?;
+        if seen.insert(g.to_lowercase()) {
+            out.push(g);
+        }
+    }
+    if out.is_empty() {
+        out.push("Principal".into());
+    }
+    Ok(out)
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct GameEntry {
+    pub place_id: u64,
+    #[serde(default)]
+    pub universe_id: Option<u64>,
+    pub name: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    #[serde(default)]
+    pub favorite: bool,
+    #[serde(default)]
+    pub last_played: Option<String>,
+    #[serde(default)]
+    pub playing: Option<u64>,
+}
+#[derive(Serialize, Clone)]
+pub struct ServerEntry {
+    pub id: String,
+    pub playing: u32,
+    pub max_players: u32,
+    pub ping: u32,
+}
+pub(crate) fn sanitize_api_text(raw: &str, max: usize) -> String {
+    raw.chars()
+        .filter(|c| !c.is_control())
+        .take(max)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+pub(crate) fn validate_games(games: Vec<GameEntry>) -> Result<Vec<GameEntry>, String> {
+    if games.len() > 100 {
+        return Err("máximo de 100 jogos salvos".into());
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for mut g in games {
+        if g.place_id == 0 {
+            return Err("PlaceId inválido".into());
+        }
+        g.name = sanitize_api_text(&g.name, 120);
+        if g.name.is_empty() {
+            return Err("jogo sem nome".into());
+        }
+        if let Some(icon) = &g.icon_url {
+            if !valid_avatar_url(icon) {
+                return Err("ícone de jogo fora do CDN oficial".into());
+            }
+        }
+        check_len(&g.last_played, 40, "last_played")?;
+        if seen.insert(g.place_id) {
+            out.push(g);
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct AppState {
+    #[serde(default)]
+    pub settings: Settings,
+    #[serde(default)]
+    pub groups: Vec<String>,
+    #[serde(default)]
+    pub games: Vec<GameEntry>,
+}
+pub(crate) fn validate_state(mut state: AppState) -> Result<AppState, String> {
+    state.settings = validate_settings(state.settings)?;
+    state.groups = validate_groups(state.groups)?;
+    state.games = validate_games(state.games)?;
+    Ok(state)
+}
+pub(crate) fn parse_state(raw: &str) -> Result<AppState, String> {
+    let state: AppState =
+        serde_json::from_str(raw).map_err(|_| "arquivo de preferências inválido".to_string())?;
+    validate_state(state)
+}
+
+/// PlaceId estritamente numérico com teto (u64, sem sinal/espaço).
+pub(crate) fn parse_place_id(raw: &str) -> Result<u64, String> {
+    let raw = raw.trim();
+    if raw.is_empty() || raw.len() > 20 || !raw.chars().all(|c| c.is_ascii_digit()) {
+        return Err("PlaceId precisa ser só números".into());
+    }
+    let id: u64 = raw.parse().map_err(|_| "PlaceId inválido".to_string())?;
+    if id == 0 {
+        return Err("PlaceId inválido".into());
+    }
+    Ok(id)
+}
+/// gameInstanceId é UUID: hex e hífens, tamanho exato.
+pub(crate) fn valid_game_instance_id(raw: &str) -> bool {
+    raw.len() == 36
+        && raw.chars().enumerate().all(|(i, c)| {
+            if matches!(i, 8 | 13 | 18 | 23) {
+                c == '-'
+            } else {
+                c.is_ascii_hexdigit()
+            }
+        })
+}
+pub(crate) fn valid_link_code(raw: &str) -> bool {
+    (8..=128).contains(&raw.len())
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+/// Link VIP colado pelo usuário: só https://*.roblox.com/games/<id>
+/// com privateServerLinkCode, ou roblox://placeId=<id>&linkCode=...
+/// Devolve (place_id, link_code) já validados — a URL final é
+/// remontada no Rust, nunca repassa o texto colado.
+pub(crate) fn parse_vip_link(raw: &str) -> Result<(u64, String), String> {
+    let raw = raw.trim();
+    // roblox://placeId=..&linkCode=.. não é URL hierárquica comum
+    // pro parser (o "host" viraria placeId=..): trata a query na mão,
+    // com os mesmos validadores estritos.
+    if let Some(rest) = raw.strip_prefix("roblox://") {
+        let mut place = None;
+        let mut code = None;
+        for pair in rest.split('&') {
+            if let Some((k, v)) = pair.split_once('=') {
+                match k {
+                    "placeId" => place = parse_place_id(v).ok(),
+                    "linkCode" | "privateServerLinkCode" => {
+                        if valid_link_code(v) {
+                            code = Some(v.to_string());
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        return match (place, code) {
+            (Some(p), Some(c)) => Ok((p, c)),
+            _ => Err("link VIP inválido: cola o link oficial do servidor privado".into()),
+        };
+    }
+    let url = validate_open_url(raw)?;
+    let mut place: Option<u64> = None;
+    let mut code: Option<String> = None;
+    for (k, v) in url.query_pairs() {
+        match k.as_ref() {
+            "placeId" => place = parse_place_id(&v).ok(),
+            "privateServerLinkCode" | "linkCode" => {
+                if valid_link_code(&v) {
+                    code = Some(v.into_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    if place.is_none() && url.scheme() == "https" {
+        // /games/<placeId>/Nome-Do-Jogo
+        let mut seg = url.path_segments().ok_or("link VIP inválido")?;
+        if seg.next() == Some("games") {
+            if let Some(id) = seg.next() {
+                place = parse_place_id(id).ok();
+            }
+        }
+    }
+    match (place, code) {
+        (Some(p), Some(c)) => Ok((p, c)),
+        _ => Err("link VIP inválido: cola o link oficial do servidor privado".into()),
+    }
+}
+/// Busca de jogo: texto curto, sem controle. Vai percent-encoded
+/// pelo parser de URL, nunca concatenado cru.
+pub(crate) fn validate_search_query(raw: &str) -> Result<String, String> {
+    let q = raw.trim();
+    if q.is_empty() || q.chars().count() > 60 || q.chars().any(|c| c.is_control()) {
+        return Err("busca inválida (1-60 caracteres)".into());
+    }
+    Ok(q.to_string())
+}
 
 // ------------------------------------------------------------------
 // Backup criptografado (Argon2id + XChaCha20-Poly1305)
@@ -498,10 +760,73 @@ mod tests {
     }
 
     #[test]
+    fn settings_groups_games_validation() {
+        let mut st = AppState::default();
+        st.settings.accent = "red; } body{display:none".into();
+        assert!(validate_state(st).is_err());
+        let mut st = AppState::default();
+        st.settings.poll_secs = 999;
+        assert!(validate_state(st).is_err());
+        let st = validate_state(AppState {
+            groups: vec!["Principal".into(), "principal".into(), " Alt ".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(st.groups, vec!["Principal", "Alt"]);
+        let game = GameEntry {
+            place_id: 1818,
+            universe_id: Some(13058),
+            name: "Crossroads".into(),
+            icon_url: Some("https://tr.rbxcdn.com/i.png".into()),
+            favorite: true,
+            last_played: None,
+            playing: Some(10),
+        };
+        assert_eq!(validate_games(vec![game.clone(), game]).unwrap().len(), 1);
+        let bad = validate_games(vec![GameEntry {
+            place_id: 1,
+            universe_id: None,
+            name: "x".into(),
+            icon_url: Some("https://evil.com/i.png".into()),
+            favorite: false,
+            last_played: None,
+            playing: None,
+        }]);
+        assert!(bad.is_err());
+        assert!(parse_state("{}").is_ok());
+    }
+
+    #[test]
+    fn vip_link_and_ids() {
+        assert_eq!(parse_place_id("1818").unwrap(), 1818);
+        assert!(parse_place_id("18a8").is_err());
+        assert!(parse_place_id("0").is_err());
+        assert!(valid_game_instance_id(
+            "ed895492-3e4c-494c-b736-3cca6f2d24f0"
+        ));
+        assert!(!valid_game_instance_id(
+            "ed895492-3e4c-494c-b736-3cca6f2d24f0&x=1"
+        ));
+        let (p, c) = parse_vip_link(
+            "https://www.roblox.com/games/1818/Crossroads?privateServerLinkCode=abcDEF123_-xyz",
+        )
+        .unwrap();
+        assert_eq!(p, 1818);
+        assert_eq!(c, "abcDEF123_-xyz");
+        assert!(
+            parse_vip_link("https://evil.com/games/1818/x?privateServerLinkCode=abcDEF123")
+                .is_err()
+        );
+        assert!(parse_vip_link("https://www.roblox.com/games/1818/Crossroads").is_err());
+        assert!(parse_vip_link("roblox://placeId=1818&linkCode=abcDEF123_-xyz").is_ok());
+    }
+
+    #[test]
     fn wipe_only_touches_own_files() {
         assert!(is_wipe_file_name("accounts.json"));
         assert!(is_wipe_file_name("accounts.json.bak"));
         assert!(is_wipe_file_name("accounts.json.tmp"));
+        assert!(is_wipe_file_name("app-state.json"));
         assert!(!is_wipe_file_name("accounts.json.bak2"));
         assert!(!is_wipe_file_name("../accounts.json"));
         assert!(!is_wipe_file_name("outro.json"));

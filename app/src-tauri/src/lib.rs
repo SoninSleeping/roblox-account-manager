@@ -1,4 +1,4 @@
-// Backend Rust do gerenciador (v0.3.0).
+// Backend Rust do gerenciador (v0.4.0).
 // Regras permanentes: docs/SEGURANCA-BLUEPRINT.md (fronteira de
 // confiança, zero trust nos inputs, whitelist de URLs, zeroize).
 //
@@ -11,12 +11,15 @@ mod logic;
 
 use logic::{
     decrypt_backup, encrypt_backup, is_roblox_player, is_wipe_file_name, parse_accounts,
-    valid_avatar_url, valid_username, validate_accounts, validate_open_url, Account,
-    ResolvedAccount, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT, WIPE_FILE_NAMES,
+    parse_place_id, parse_state, parse_vip_link, sanitize_api_text, valid_avatar_url,
+    valid_game_instance_id, valid_link_code, valid_username, validate_accounts, validate_open_url,
+    validate_search_query, validate_state, Account, AppState, GameEntry, ResolvedAccount,
+    ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT, WIPE_FILE_NAMES,
 };
 use serde::Serialize;
 use std::io::Write as _;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use sysinfo::{ProcessesToUpdate, System};
@@ -86,22 +89,79 @@ fn save_accounts(app: tauri::AppHandle, accounts: Vec<Account>) -> Result<(), St
     // Valida o JSON gerado antes de tocar no arquivo principal.
     parse_accounts(&raw)?;
 
-    // .tmp -> fsync -> .bak -> rename: queda de energia no meio não
-    // deixa o arquivo principal pela metade nem corrompido.
+    write_atomic(&file, &raw)
+}
+
+/// Escrita atômica: .tmp -> fsync -> .bak -> rename. Queda de
+/// energia no meio não deixa o arquivo principal pela metade.
+fn write_atomic(file: &std::path::Path, raw: &str) -> Result<(), String> {
     let tmp = file.with_extension("json.tmp");
     {
         let mut f = std::fs::File::create(&tmp)
-            .map_err(|_| "não consegui escrever o arquivo de contas".to_string())?;
+            .map_err(|_| "não consegui escrever o arquivo local".to_string())?;
         f.write_all(raw.as_bytes())
             .and_then(|()| f.sync_all())
-            .map_err(|_| "não consegui escrever o arquivo de contas".to_string())?;
+            .map_err(|_| "não consegui escrever o arquivo local".to_string())?;
     }
     if file.exists() {
-        let bak = file.with_extension("json.bak");
-        let _ = std::fs::copy(&file, &bak);
+        let _ = std::fs::copy(file, file.with_extension("json.bak"));
     }
-    std::fs::rename(&tmp, &file)
-        .map_err(|_| "não consegui finalizar o salvamento das contas".to_string())
+    std::fs::rename(&tmp, file).map_err(|_| "não consegui finalizar o salvamento".to_string())
+}
+
+fn state_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "sem pasta de dados do app".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|_| "não consegui criar a pasta de dados".to_string())?;
+    Ok(dir.join("app-state.json"))
+}
+
+// Fechar pra bandeja é preferência do usuário (settings); o handler
+// da janela lê daqui, atualizado a cada load/save de estado.
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+
+#[tauri::command]
+fn load_state(app: tauri::AppHandle) -> Result<AppState, String> {
+    let file = state_file(&app)?;
+    let state = if !file.exists() {
+        AppState::default()
+    } else {
+        let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        if size > MAX_ACCOUNTS_FILE_BYTES {
+            return Err("arquivo de preferências grande demais".into());
+        }
+        let raw = std::fs::read_to_string(&file)
+            .map_err(|_| "não consegui ler as preferências".to_string())?;
+        match parse_state(&raw) {
+            Ok(st) => st,
+            Err(e) => {
+                let bak = file.with_extension("json.bak");
+                match std::fs::read_to_string(&bak)
+                    .ok()
+                    .and_then(|r| parse_state(&r).ok())
+                {
+                    Some(st) => st,
+                    None => return Err(e),
+                }
+            }
+        }
+    };
+    let state = validate_state(state)?;
+    CLOSE_TO_TRAY.store(state.settings.close_to_tray, Ordering::Relaxed);
+    Ok(state)
+}
+
+#[tauri::command]
+fn save_state(app: tauri::AppHandle, state: AppState) -> Result<AppState, String> {
+    let state = validate_state(state)?;
+    let raw = serde_json::to_string_pretty(&state)
+        .map_err(|_| "não consegui preparar as preferências".to_string())?;
+    parse_state(&raw)?;
+    write_atomic(&state_file(&app)?, &raw)?;
+    CLOSE_TO_TRAY.store(state.settings.close_to_tray, Ordering::Relaxed);
+    Ok(state)
 }
 
 /// Exclusão de dados (LGPD): apaga os arquivos locais do manager.
@@ -135,6 +195,7 @@ fn wipe_local_data(app: tauri::AppHandle) -> Result<usize, String> {
             Err(_) => {} // não existe: nada a apagar
         }
     }
+    CLOSE_TO_TRAY.store(true, Ordering::Relaxed);
     Ok(removed)
 }
 
@@ -336,26 +397,23 @@ fn open_roblox(place_id: Option<String>) -> Result<(), String> {
     let raw = match place_id {
         Some(id) => {
             // PlaceId estritamente numérico (u64), com teto de tamanho.
-            let id = id.trim();
-            if id.is_empty() || id.len() > 20 || !id.chars().all(|c| c.is_ascii_digit()) {
-                return Err("PlaceId precisa ser só números".into());
-            }
-            let place: u64 = id.parse().map_err(|_| "PlaceId inválido".to_string())?;
+            let place = parse_place_id(&id)?;
             format!("roblox://placeId={place}")
         }
         None => "https://www.roblox.com/home".to_string(),
     };
-    // Whitelist com parser oficial antes de qualquer abertura externa.
-    // A URL final vem do parser e não contém espaços nem metacaracteres
-    // de shell (&, |, ", ^): os únicos valores possíveis são o host
-    // fixo acima ou roblox://placeId=<u64>, então o `cmd /C start`
-    // não tem superfície de injeção de argumento.
     let url = validate_open_url(&raw)?.to_string();
+    open_url_validated(&url)
+}
 
+/// Abre URL já validada pela whitelist. No Windows usa rundll32
+/// (processo direto, sem shell): URL com & (servidor/VIP) não vira
+/// separador de comando como viraria num `cmd /C start`.
+fn open_url_validated(url: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     let mut cmd = {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", "", &url]);
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", url]);
         c
     };
     #[cfg(target_os = "macos")]
@@ -373,7 +431,250 @@ fn open_roblox(place_id: Option<String>) -> Result<(), String> {
 
     cmd.spawn()
         .map(|_| ())
-        .map_err(|_| "não consegui abrir o Roblox oficial".to_string())
+        .map_err(|_| "não consegui abrir o link oficial".to_string())
+}
+
+/// Entra num jogo/servidor específico. IDs validados no Rust e URL
+/// remontada aqui — nenhum texto cru do frontend vira argumento.
+#[tauri::command]
+fn join_game(
+    place_id: String,
+    game_instance_id: Option<String>,
+    link_code: Option<String>,
+) -> Result<(), String> {
+    let place = parse_place_id(&place_id)?;
+    let mut raw = format!("roblox://placeId={place}");
+    if let Some(id) = game_instance_id {
+        if !valid_game_instance_id(&id) {
+            return Err("servidor inválido".into());
+        }
+        raw.push_str(&format!("&gameInstanceId={id}"));
+    }
+    if let Some(code) = link_code {
+        if !valid_link_code(&code) {
+            return Err("código de servidor privado inválido".into());
+        }
+        raw.push_str(&format!("&linkCode={code}"));
+    }
+    let url = validate_open_url(&raw)?.to_string();
+    open_url_validated(&url)
+}
+
+/// Join VIP: link oficial colado, parseado e remontado no Rust.
+#[tauri::command]
+fn join_vip_link(link: String) -> Result<(), String> {
+    if link.len() > 500 {
+        return Err("link longo demais".into());
+    }
+    let (place, code) = parse_vip_link(&link)?;
+    join_game(place.to_string(), None, Some(code))
+}
+
+/// Atalho externo (ex.: configurações oficiais): whitelist manda.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if url.len() > 500 {
+        return Err("link longo demais".into());
+    }
+    let url = validate_open_url(url.trim())?;
+    if url.scheme() != "https" {
+        return Err("só links https do Roblox".into());
+    }
+    open_url_validated(url.as_str())
+}
+
+// ------------------------------------------------------------------
+// Games: busca, detalhes e servidores (APIs públicas oficiais)
+// ------------------------------------------------------------------
+
+fn http_agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(10))
+        .user_agent(USER_AGENT)
+        .build()
+}
+static LAST_GAME_CALL: Mutex<Option<Instant>> = Mutex::new(None);
+fn game_cooldown() {
+    if let Ok(mut last) = LAST_GAME_CALL.lock() {
+        if let Some(at) = *last {
+            let e = at.elapsed();
+            if e < RESOLVE_COOLDOWN {
+                std::thread::sleep(RESOLVE_COOLDOWN - e);
+            }
+        }
+        *last = Some(Instant::now());
+    }
+}
+fn get_json(agent: &ureq::Agent, url: &str) -> Result<serde_json::Value, String> {
+    game_cooldown();
+    agent
+        .get(url)
+        .call()
+        .map_err(http_error)?
+        .into_json()
+        .map_err(|_| "resposta inesperada do Roblox".to_string())
+}
+/// Ícones em lote; só URLs do CDN oficial sobrevivem à validação.
+fn game_icons(agent: &ureq::Agent, universe_ids: &[u64]) -> std::collections::HashMap<u64, String> {
+    let mut out = std::collections::HashMap::new();
+    if universe_ids.is_empty() {
+        return out;
+    }
+    let ids = universe_ids
+        .iter()
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let url = format!("https://thumbnails.roblox.com/v1/games/icons?universeIds={ids}&size=150x150&format=Png&isCircular=false");
+    if let Ok(v) = get_json(agent, &url) {
+        if let Some(data) = v.get("data").and_then(|d| d.as_array()) {
+            for e in data {
+                if let (Some(id), Some(img)) = (
+                    e.get("targetId").and_then(|x| x.as_u64()),
+                    e.get("imageUrl").and_then(|x| x.as_str()),
+                ) {
+                    if valid_avatar_url(img) {
+                        out.insert(id, img.to_string());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+#[tauri::command]
+async fn search_games(query: String) -> Result<Vec<GameEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || search_games_blocking(query))
+        .await
+        .map_err(|_| "tarefa interrompida".to_string())?
+}
+fn search_games_blocking(query: String) -> Result<Vec<GameEntry>, String> {
+    let agent = http_agent();
+    // PlaceId direto: place -> universe -> detalhes.
+    if let Ok(place) = parse_place_id(&query) {
+        let v = get_json(
+            &agent,
+            &format!("https://apis.roblox.com/universes/v1/places/{place}/universe"),
+        )?;
+        let universe = v
+            .get("universeId")
+            .and_then(|x| x.as_u64())
+            .ok_or("jogo não encontrado pra esse PlaceId")?;
+        let d = get_json(
+            &agent,
+            &format!("https://games.roblox.com/v1/games?universeIds={universe}"),
+        )?;
+        let e = d
+            .get("data")
+            .and_then(|x| x.get(0))
+            .ok_or("jogo não encontrado pra esse PlaceId")?;
+        let icons = game_icons(&agent, &[universe]);
+        return Ok(vec![GameEntry {
+            place_id: e
+                .get("rootPlaceId")
+                .and_then(|x| x.as_u64())
+                .unwrap_or(place),
+            universe_id: Some(universe),
+            name: sanitize_api_text(
+                e.get("name").and_then(|x| x.as_str()).unwrap_or("Jogo"),
+                120,
+            ),
+            icon_url: icons.get(&universe).cloned(),
+            favorite: false,
+            last_played: None,
+            playing: e.get("playing").and_then(|x| x.as_u64()),
+        }]);
+    }
+    // Nome: omni-search pública, query percent-encoded pelo parser.
+    let q = validate_search_query(&query)?;
+    let mut url = url::Url::parse("https://apis.roblox.com/search-api/omni-search")
+        .map_err(|_| "busca indisponível".to_string())?;
+    url.query_pairs_mut()
+        .append_pair("searchQuery", &q)
+        .append_pair("sessionId", "00000000-0000-0000-0000-000000000001")
+        .append_pair("pageType", "all");
+    let v = get_json(&agent, url.as_str())?;
+    let mut games: Vec<GameEntry> = Vec::new();
+    if let Some(groups) = v.get("searchResults").and_then(|x| x.as_array()) {
+        for g in groups {
+            if g.get("contentGroupType").and_then(|x| x.as_str()) != Some("Game") {
+                continue;
+            }
+            if let Some(contents) = g.get("contents").and_then(|x| x.as_array()) {
+                for c in contents {
+                    if games.len() >= 12 {
+                        break;
+                    }
+                    let (Some(place), Some(universe)) = (
+                        c.get("rootPlaceId").and_then(|x| x.as_u64()),
+                        c.get("universeId").and_then(|x| x.as_u64()),
+                    ) else {
+                        continue;
+                    };
+                    if place == 0 {
+                        continue;
+                    }
+                    games.push(GameEntry {
+                        place_id: place,
+                        universe_id: Some(universe),
+                        name: sanitize_api_text(
+                            c.get("name").and_then(|x| x.as_str()).unwrap_or("Jogo"),
+                            120,
+                        ),
+                        icon_url: None,
+                        favorite: false,
+                        last_played: None,
+                        playing: c.get("playerCount").and_then(|x| x.as_u64()),
+                    });
+                }
+            }
+        }
+    }
+    let ids: Vec<u64> = games.iter().filter_map(|g| g.universe_id).collect();
+    let icons = game_icons(&agent, &ids);
+    for g in &mut games {
+        if let Some(u) = g.universe_id {
+            g.icon_url = icons.get(&u).cloned();
+        }
+    }
+    Ok(games)
+}
+
+#[tauri::command]
+async fn list_servers(place_id: String) -> Result<Vec<ServerEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let place = parse_place_id(&place_id)?;
+        let agent = http_agent();
+        let v = get_json(
+            &agent,
+            &format!(
+                "https://games.roblox.com/v1/games/{place}/servers/Public?sortOrder=Asc&limit=100"
+            ),
+        )?;
+        let mut servers: Vec<ServerEntry> = Vec::new();
+        if let Some(data) = v.get("data").and_then(|x| x.as_array()) {
+            for e in data {
+                let Some(id) = e.get("id").and_then(|x| x.as_str()) else {
+                    continue;
+                };
+                if !valid_game_instance_id(id) {
+                    continue;
+                }
+                servers.push(ServerEntry {
+                    id: id.to_string(),
+                    playing: e.get("playing").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                    max_players: e.get("maxPlayers").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                    ping: e.get("ping").and_then(|x| x.as_f64()).unwrap_or(0.0) as u32,
+                });
+            }
+        }
+        servers.sort_by_key(|s| s.playing);
+        servers.truncate(30);
+        Ok(servers)
+    })
+    .await
+    .map_err(|_| "tarefa interrompida".to_string())?
 }
 
 // ------------------------------------------------------------------
@@ -415,14 +716,19 @@ fn show_main(app: &tauri::AppHandle) {
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            // Fechar a janela minimiza pra bandeja; sair de verdade é
-            // pelo menu da bandeja.
+            // Preferência salva manda: fechar pra bandeja ou sair.
+            let _ = load_state(app.handle().clone());
             if let Some(window) = app.get_webview_window("main") {
                 let win = window.clone();
+                let handle = app.handle().clone();
                 window.on_window_event(move |event| {
                     if let WindowEvent::CloseRequested { api, .. } = event {
-                        api.prevent_close();
-                        let _ = win.hide();
+                        if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
+                            api.prevent_close();
+                            let _ = win.hide();
+                        } else {
+                            handle.exit(0);
+                        }
                     }
                 });
             }
@@ -457,11 +763,18 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_accounts,
             save_accounts,
+            load_state,
+            save_state,
             wipe_local_data,
             resolve_account,
             roblox_process_stats,
             close_roblox,
             open_roblox,
+            join_game,
+            join_vip_link,
+            open_link,
+            search_games,
+            list_servers,
             export_backup,
             import_backup
         ])
