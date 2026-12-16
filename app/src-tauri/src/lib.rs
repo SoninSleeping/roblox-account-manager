@@ -347,7 +347,6 @@ fn open_roblox(place_id: Option<String>) -> Result<(), String> {
 // A senha é só do backup, escolhida pelo usuário e nunca salva.
 // ------------------------------------------------------------------
 
-#[derive(Serialize, Deserialize)]
 #[tauri::command]
 async fn export_backup(password: String, accounts: Vec<Account>) -> Result<String, String> {
     // A senha atravessa o IPC como String comum (limite do Tauri);
