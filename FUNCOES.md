@@ -14,7 +14,7 @@ Legenda: ✅ entra · 🟡 entra adaptado (versão oficial/segura) ·
 | --- | --- | --- |
 | Account Encryption | ✅ | Dados do manager criptografados localmente |
 | Password Encryption | ✅ | Senha mestra tua (Argon2id + XChaCha20-Poly1305) |
-| Multi Roblox | ❌ | Bypass de multi-instância, fora |
+| Multi Roblox | 🟡 | Várias sessões em perfis de navegador separados; múltiplos clientes simultâneos continuam fora |
 | Load Region (servidor) | 🟡 | Info pública do servidor quando a API der; sem conta logada por trás |
 | Server List | ✅ | Servidores públicos de um PlaceId, com jogadores e ping |
 | Join Small Servers | 🟡 | Ordenar por menos jogadores e entrar pelo link oficial |
@@ -25,7 +25,7 @@ Legenda: ✅ entra · 🟡 entra adaptado (versão oficial/segura) ·
 | Games List | 🟡 | Busca de jogos pela API pública |
 | Favorite Games | ✅ | Favoritos locais por PlaceId |
 | Recent Games | ✅ | Recentes locais |
-| Open Browser | 🟡 | Abrir perfil público/site oficial; não abre logado como a conta |
+| Open Browser | ✅ | Perfil persistente exclusivo por conta; login manual oficial e sessão mantida pelo navegador |
 | Join VIP Servers | 🟡 | Abrir link de servidor privado que tu colar; não gero link |
 | Shuffle JobId | ❌ | Ferramenta de espalhar alts, fora |
 | Save PlaceId & JobId por conta | 🟡 | PlaceId favorito por conta; JobId só como anotação |

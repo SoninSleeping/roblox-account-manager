@@ -1,4 +1,4 @@
-// Frontend do organizador (v0.5.0).
+// Frontend do organizador (v0.5.1).
 // Blueprint de segurança: renderização só com createElement/
 // textContent/setAttribute — nenhuma inserção de HTML com dados dinâmicos.
 // No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
@@ -197,7 +197,7 @@ function render(animate = false) {
       : days === 0 ? "usada hoje"
       : "último uso há " + days + "d" + (days >= 20 ? " ●" : "");
     const isActive = (a.papel || "").includes("este PC");
-    const isLast = lastAccount === a.name;
+    const isLast = !!lastAccount && lastAccount.toLowerCase() === a.name.toLowerCase();
     const card = el("article",
       "card" + (a.running ? " is-running" : "") + (a.fav ? " is-fav" : "") +
       (isActive ? " is-active" : "") + (isLast ? " is-last" : "") +

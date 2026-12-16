@@ -195,3 +195,11 @@ destacada. Limitação registrada: `roblox://` não identifica conta
 continua assim, com alternativa "abrir no perfil de uma conta".
 App nunca lê/copia/guarda senha, cookie ou sessão; um Player por
 vez, sem multi-instância nem login automático.
+
+## v0.5.1 (2026-12-16)
+
+Integração da revisão da v0.5.0-dev paralela do Kaio: perfil por
+conta via `--user-data-dir` em `account-browser-profiles/` na
+pasta de dados do app, wipe removendo perfis/sessões, docs de
+privacidade/segurança/blueprint precisos. Workflow do zip era
+idêntico ao nosso (sem NSIS); dependências e CSP iguais.

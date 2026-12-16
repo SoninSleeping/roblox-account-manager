@@ -1,4 +1,4 @@
-// Backend Rust do gerenciador (v0.5.0).
+// Backend Rust do gerenciador (v0.5.1).
 // Regras permanentes: docs/SEGURANCA-BLUEPRINT.md (fronteira de
 // confiança, zero trust nos inputs, whitelist de URLs, zeroize).
 //
@@ -10,7 +10,7 @@
 mod logic;
 
 use logic::{
-    browser_destination, browser_profile_dir, browser_profile_rel_path, decrypt_backup,
+    account_profile_rel_path, browser_destination, browser_profile_dir, decrypt_backup,
     encrypt_backup, is_roblox_player, is_wipe_file_name, official_page_url, parse_accounts,
     parse_place_id, parse_state, parse_vip_link, sanitize_api_text, valid_avatar_url,
     valid_game_instance_id, valid_link_code, valid_username, validate_accounts,
@@ -195,6 +195,16 @@ fn wipe_local_data(app: tauri::AppHandle) -> Result<usize, String> {
             }
             Ok(_) => {}  // symlink/pasta com esse nome: não toca
             Err(_) => {} // não existe: nada a apagar
+        }
+    }
+    // Perfis persistentes por conta (account-browser-profiles/)
+    // guardam as sessões oficiais que o navegador mantém. Filho
+    // fixo da pasta de dados; só remove diretório real, nunca
+    // segue symlink com esse nome. (Aproveitado da v0.5.0-dev.)
+    let profiles = dir.join("account-browser-profiles");
+    if let Ok(meta) = std::fs::symlink_metadata(&profiles) {
+        if meta.file_type().is_dir() && std::fs::remove_dir_all(&profiles).is_ok() {
+            removed += 1;
         }
     }
     CLOSE_TO_TRAY.store(true, Ordering::Relaxed);
@@ -543,6 +553,7 @@ fn browser_candidates() -> Vec<(&'static str, PathBuf)> {
 /// erro claro pra UI oferecer o automático.
 #[tauri::command]
 fn open_account_browser(
+    app: tauri::AppHandle,
     username: String,
     destination: Option<String>,
     place_id: Option<String>,
@@ -558,66 +569,82 @@ fn open_account_browser(
     let choice = validate_browser_choice(browser.as_deref().unwrap_or("auto"))?;
     #[cfg(target_os = "windows")]
     {
-        let exe = browser_candidates()
+        // Resolve o navegador REAL (no automático, Edge depois
+        // Chrome) — a pasta do perfil leva o nome dele, nunca
+        // "auto", pra sessão não misturar motores diferentes.
+        let (kind, exe) = browser_candidates()
             .into_iter()
             .find(|(kind, path)| (choice == "auto" || *kind == choice) && path.is_file())
-            .map(|(_, path)| path)
             .ok_or_else(|| match choice.as_str() {
                 "edge" => "Microsoft Edge não encontrado neste PC".to_string(),
                 "chrome" => "Google Chrome não encontrado neste PC".to_string(),
                 _ => "Edge/Chrome não encontrado neste PC".to_string(),
             })?;
+        // --user-data-dir próprio por conta dentro dos dados do
+        // app (aproveitado da v0.5.0-dev do Kaio): isolamento
+        // total, sem tocar nos perfis pessoais do navegador, e o
+        // wipe consegue apagar os perfis junto com o resto.
+        let mut profile_root = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| "sem pasta de dados do app".to_string())?;
+        for part in account_profile_rel_path(kind, username.trim())? {
+            profile_root.push(part);
+        }
+        let _ = profile;
+        std::fs::create_dir_all(&profile_root)
+            .map_err(|_| "não consegui preparar o perfil persistente da conta".to_string())?;
         std::process::Command::new(exe)
-            .arg(format!("--profile-directory={profile}"))
+            .arg(format!("--user-data-dir={}", profile_root.display()))
             .arg("--no-first-run")
+            .arg("--no-default-browser-check")
             .arg(&url)
             .spawn()
-            .map(|_| ())
-            .map_err(|_| "não consegui abrir o navegador".to_string())
+            .map_err(|_| "não consegui abrir o perfil da conta no navegador".to_string())?;
+        // Marcador de "perfil já lançado" pro indicador honesto;
+        // falhar aqui não desfaz a abertura.
+        let _ = std::fs::write(profile_root.join(".manager-profile"), b"profile-launched");
+        Ok(())
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (profile, url, choice);
+        let _ = (app, profile, url, choice);
         Err("perfil de navegador por conta só no Windows".into())
     }
 }
 
-/// Indicador honesto de perfil: só confere se a PASTA do perfil da
-/// conta existe no User Data do navegador (existência de diretório,
-/// sem ler conteúdo, cookie ou sessão). Pasta existir quer dizer
-/// "perfil já foi criado/aberto" — não promete sessão válida; quem
+/// Indicador honesto de perfil: só confere se o marcador de
+/// perfil lançado existe na pasta do perfil da conta (existência
+/// de arquivo, sem ler conteúdo, cookie ou sessão). Existir quer
+/// dizer "perfil já foi aberto" — não promete sessão válida; quem
 /// confirma o login é a marcação manual do usuário na UI.
 #[tauri::command]
-fn account_profile_status(username: String, browser: Option<String>) -> Result<bool, String> {
-    // Valida username e escolha mesmo fora do Windows.
+fn account_profile_status(
+    app: tauri::AppHandle,
+    username: String,
+    browser: Option<String>,
+) -> Result<bool, String> {
     let _ = browser_profile_dir(username.trim())?;
     let choice = validate_browser_choice(browser.as_deref().unwrap_or("auto"))?;
-    #[cfg(target_os = "windows")]
-    {
-        let Some(local) = std::env::var_os("LOCALAPPDATA") else {
-            return Ok(false);
-        };
-        let kinds: &[&str] = match choice.as_str() {
-            "edge" => &["edge"],
-            "chrome" => &["chrome"],
-            _ => &["edge", "chrome"],
-        };
-        for kind in kinds {
-            let mut path = PathBuf::from(&local);
-            for part in browser_profile_rel_path(kind, username.trim())? {
-                path.push(part);
-            }
-            if path.is_dir() {
-                return Ok(true);
-            }
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "sem pasta de dados do app".to_string())?;
+    let kinds: &[&str] = match choice.as_str() {
+        "edge" => &["edge"],
+        "chrome" => &["chrome"],
+        _ => &["edge", "chrome"],
+    };
+    for kind in kinds {
+        let mut path = base.clone();
+        for part in account_profile_rel_path(kind, username.trim())? {
+            path.push(part);
         }
-        Ok(false)
+        if path.join(".manager-profile").is_file() {
+            return Ok(true);
+        }
     }
-    #[cfg(not(target_os = "windows"))]
-    {
-        let _ = choice;
-        Ok(false)
-    }
+    Ok(false)
 }
 
 /// Atalho externo (ex.: configurações oficiais): whitelist manda.

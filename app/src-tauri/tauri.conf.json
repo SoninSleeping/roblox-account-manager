@@ -32,7 +32,7 @@
     ],
     "publisher": "Kaio",
     "shortDescription": "Organizador local de contas de Roblox",
-    "longDescription": "Organiza contas de Roblox localmente com dados publicos (avatar, grupo, papel/aparelho), mostra RAM/CPU do cliente oficial e faz backup criptografado. Sem senha do Roblox, sem cookie de sessao, sem multi-instancia.",
+    "longDescription": "Organiza contas de Roblox localmente com perfis persistentes e isolados por conta no navegador oficial, RAM/CPU do cliente oficial e backup criptografado. Sem senha do Roblox e sem leitura de cookies de sessao.",
     "windows": {
       "nsis": {
         "installMode": "currentUser"
@@ -41,5 +41,5 @@
   },
   "identifier": "dev.kaio.roblox-account-manager",
   "productName": "Roblox Account Manager",
-  "version": "0.5.0"
+  "version": "0.5.1"
 }

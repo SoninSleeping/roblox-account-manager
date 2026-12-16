@@ -25,7 +25,7 @@ Backend Rust (`app/src-tauri/src/`) é zona segura:
 
 ## 2. Criptografia, memória e disco
 
-- Nunca salvar senha, cookie `.ROBLOSECURITY` ou token de sessão.
+- Nunca ler, extrair, copiar ou enviar senha, cookie `.ROBLOSECURITY` ou token de sessão. É permitido iniciar o Edge/Chrome em perfis isolados persistentes (`--user-data-dir` por conta na pasta de dados do app), deixando o próprio navegador manter sua sessão normalmente; o app não inspeciona esse armazenamento.
 - `accounts.json` com escrita atômica: `.tmp` -> valida JSON -> `.bak`
   -> renomeia. Criptografia local transparente no Windows, se um dia
   entrar, é via DPAPI do usuário logado.

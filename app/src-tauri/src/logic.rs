@@ -19,7 +19,7 @@ const MAX_ACCOUNTS: usize = 500;
 pub(crate) const MAX_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const MAX_ACCOUNTS_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PASSWORD_CHARS: usize = 1024;
-pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.5.0 (organizador local de contas)";
+pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.5.1 (organizador local de contas)";
 // Argon2id dos backups novos (v2): 64 MiB, 3 iterações, 1 lane —
 // acima do mínimo OWASP (19 MiB/2). Os parâmetros vão gravados no
 // arquivo; backups v1 (default da crate) continuam abrindo.
@@ -190,23 +190,29 @@ pub(crate) fn validate_browser_choice(raw: &str) -> Result<String, String> {
     }
 }
 
-/// Componentes do caminho da pasta do perfil dentro do
-/// LOCALAPPDATA, por navegador. Só serve pra conferir se a pasta
-/// EXISTE (indicador honesto de "perfil criado") — o app nunca lê
-/// o conteúdo dela, muito menos cookie/sessão.
-pub(crate) fn browser_profile_rel_path(
+/// Componentes do caminho do perfil da conta dentro da pasta de
+/// dados do app: account-browser-profiles/<navegador>/<perfil>.
+/// Cada conta abre o Edge/Chrome com --user-data-dir próprio ali
+/// (ideia aproveitada da versão paralela do Kaio, v0.5.0-dev):
+/// isolamento total entre contas, sem poluir os perfis do
+/// navegador pessoal, e o "apagar todos os dados" consegue
+/// remover os perfis junto. O app nunca lê o conteúdo dessa
+/// pasta, muito menos cookie/sessão — só confere se o marcador
+/// de perfil lançado existe.
+pub(crate) fn account_profile_rel_path(
     browser: &str,
     username: &str,
 ) -> Result<Vec<String>, String> {
     let profile = browser_profile_dir(username)?;
-    let base: &[&str] = match browser {
-        "edge" => &["Microsoft", "Edge", "User Data"],
-        "chrome" => &["Google", "Chrome", "User Data"],
+    let kind = match browser {
+        "edge" | "chrome" => browser,
         _ => return Err("navegador inválido (edge ou chrome)".into()),
     };
-    let mut parts: Vec<String> = base.iter().map(|s| s.to_string()).collect();
-    parts.push(profile);
-    Ok(parts)
+    Ok(vec![
+        "account-browser-profiles".to_string(),
+        kind.to_string(),
+        profile,
+    ])
 }
 
 /// Arquivos locais que o comando "apagar todos os dados" pode
@@ -981,15 +987,16 @@ mod tests {
         assert!(validate_browser_choice("edge;rm").is_err());
 
         assert_eq!(
-            browser_profile_rel_path("edge", "Conta_Teste1").unwrap(),
-            vec!["Microsoft", "Edge", "User Data", "roblox-conta_teste1"]
+            account_profile_rel_path("edge", "Conta_Teste1").unwrap(),
+            vec!["account-browser-profiles", "edge", "roblox-conta_teste1"]
         );
         assert_eq!(
-            browser_profile_rel_path("chrome", "conta_dois").unwrap(),
-            vec!["Google", "Chrome", "User Data", "roblox-conta_dois"]
+            account_profile_rel_path("chrome", "conta_dois").unwrap(),
+            vec!["account-browser-profiles", "chrome", "roblox-conta_dois"]
         );
-        assert!(browser_profile_rel_path("auto", "conta_dois").is_err());
-        assert!(browser_profile_rel_path("edge", "../evil").is_err());
+        // "auto" não é pasta: o navegador real é resolvido antes.
+        assert!(account_profile_rel_path("auto", "conta_dois").is_err());
+        assert!(account_profile_rel_path("edge", "../evil").is_err());
     }
 
     #[test]

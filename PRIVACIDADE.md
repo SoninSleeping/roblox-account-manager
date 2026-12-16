@@ -1,6 +1,6 @@
 # Privacidade
 
-Última atualização: 2026-12-16 · Versão do app: 0.3.0
+Última atualização: 2026-12-16 · Versão do app: 0.5.1
 
 Este é um aplicativo pessoal e local de organização de contas de
 Roblox. Ele foi feito pra guardar o mínimo possível — e só no seu
@@ -8,17 +8,25 @@ computador.
 
 ## O que fica salvo, e onde
 
-Só no seu PC, na pasta de dados do app (`accounts.json`, com uma
-cópia `accounts.json.bak`): username, display name, ID público,
-URL pública do avatar, grupo, papel/aparelho, favorito, último uso
-e anotações que você escrever. Nada disso sai da máquina, exceto
-se você mesmo exportar um backup.
+Só no seu PC, na pasta de dados do app: `accounts.json` guarda
+username, display name, ID público, avatar, grupo, papel/aparelho,
+favorito, último uso e anotações; `account-browser-profiles/`
+guarda perfis independentes do Edge/Chrome, incluindo os cookies
+de sessão que o próprio navegador usa para manter você conectado.
+O gerenciador não lê nem copia esses cookies. Nada disso sai da
+máquina, exceto consultas de username público às APIs oficiais e
+backups que você mesmo exportar.
 
 ## O que nunca é coletado
 
-- Senha do Roblox, cookie de sessão (`.ROBLOSECURITY`) ou token.
+- Senha do Roblox ou token de autenticação.
+- Leitura, extração, cópia ou envio de cookies pelo gerenciador.
 - Telemetria, analytics, publicidade ou rastreadores.
-- Cookies de qualquer tipo.
+
+Observação: o Edge/Chrome armazena cookies normalmente dentro do
+perfil exclusivo de cada conta para manter a sessão. Isso é feito
+pelo navegador, não pelo gerenciador; o app não inspeciona esse
+conteúdo.
 - Dados de outras pessoas: só entram as contas que você adicionar.
 
 ## Rede
@@ -39,8 +47,9 @@ ela, ninguém abre o backup — nem nós.
 ## Exclusão
 
 Em Options → Sobre e privacidade → **Apagar todos os dados
-locais**, o app remove os arquivos locais das contas (principal,
-cópia de segurança e temporário), com confirmação. Isso não apaga
+locais**, o app remove contas, preferências, backups e a pasta de
+perfis persistentes do navegador (incluindo as sessões que o
+navegador guardou nesses perfis), com confirmação. Isso não apaga
 nenhuma conta do Roblox.
 
 ## Base legal e direitos (LGPD)

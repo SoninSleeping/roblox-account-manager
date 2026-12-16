@@ -41,7 +41,11 @@ sem instalador por enquanto (`--no-bundle`).
 ## Como adicionar e jogar (regra central: um perfil por conta)
 
 Cada conta tem um **perfil persistente próprio** no Edge ou Chrome
-(escolhido nas Options; automático = Edge, depois Chrome). A sessão
+(escolhido nas Options; automático = Edge, depois Chrome), num
+diretório isolado dentro da pasta de dados do app
+(`account-browser-profiles/`), sem misturar com teus perfis
+pessoais do navegador. Apagar todos os dados locais remove esses
+perfis e as sessões guardadas neles. A sessão
 de cada conta fica guardada pelo próprio navegador, então dá pra
 manter várias contas logadas ao mesmo tempo, cada uma no seu perfil
 — fechou o gerenciador, abriu amanhã, continua logado enquanto o
@@ -67,6 +71,20 @@ está logado no Player. Por isso o "▶ Entrar" da aba Games (servidor
 específico/VIP) usa a sessão atual do Player, e pra conta específica
 o caminho confiável é "👤 No perfil…" (ou o Jogar do card), que
 inicia a partir do perfil autenticado.
+
+## v0.5.1 (aproveitado da versão paralela do Kaio)
+
+Revisão da v0.5.0-dev que o Kaio fez em paralelo: o perfil por
+conta agora abre com `--user-data-dir` próprio dentro da pasta de
+dados do app (isolamento total, sem poluir os perfis pessoais do
+navegador; no automático a pasta leva o nome do navegador real),
+o "apagar todos os dados locais" remove também os perfis e as
+sessões guardadas neles, e privacidade/segurança/blueprint
+descrevem isso com precisão. Mantidos da nossa v0.5.0: marcação
+manual "já loguei", último jogo por conta, seletor "No perfil…"
+na aba Games e fallback de navegador. Atenção: perfis criados
+pela v0.4.1/v0.5.0 no navegador pessoal não migram — loga de novo
+uma vez no perfil novo de cada conta.
 
 ## v0.5.0 (perfil persistente por conta + Jogar na conta certa)
 
