@@ -178,3 +178,20 @@ grupos de verdade, importação em lote de usernames, atalhos e nova
 passada de auditoria. Pendências conhecidas: instalador NSIS depende
 da linha do workflow, assinatura de código é paga, nome final do app
 segue sem decisão.
+
+## v0.5.0 (2026-12-16)
+
+Regra central aprovada pelo Kaio: cada conta tem perfil persistente
+próprio no navegador (Edge/Chrome, escolha lembrada nas settings),
+várias contas logadas em perfis separados, e o Jogar abre o Player
+só da conta escolhida a partir do perfil dela — modal de escolha do
+jogo (favoritos/recentes/último jogo por conta) abrindo a página
+oficial do jogo no perfil; o Play de lá inicia o Player naquela
+conta. Botão Autenticar abre o perfil no login oficial; indicador
+honesto de perfil pronto (marcação manual + existência da pasta do
+perfil, sem ler sessão); última conta utilizada persistida e
+destacada. Limitação registrada: `roblox://` não identifica conta
+(usa a sessão atual do Player), então servidor/VIP pela aba Games
+continua assim, com alternativa "abrir no perfil de uma conta".
+App nunca lê/copia/guarda senha, cookie ou sessão; um Player por
+vez, sem multi-instância nem login automático.

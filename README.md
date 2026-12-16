@@ -38,21 +38,54 @@ Suba esta pasta para um repositório e rode manualmente o workflow
 workflow está em `.github/workflows/build-windows.yml` e compila
 sem instalador por enquanto (`--no-bundle`).
 
-## Como adicionar e jogar (3 passos)
+## Como adicionar e jogar (regra central: um perfil por conta)
 
-1. **Adicionar conta** — digita só o username. O app busca avatar/skin
-   e salva só isso localmente; a senha nunca entra no app.
-2. **Abrir conta no navegador** — no card (ou logo depois de salvar),
-   aperta "Abrir conta no navegador": abre Edge/Chrome num perfil só
-   daquela conta, na página inicial oficial. Na primeira vez, loga
-   manualmente na página do Roblox dentro daquele perfil; a sessão
-   fica guardada pelo próprio navegador (o app nunca lê cookie/senha).
-   Depois, esse botão abre direto naquela conta, e o Play de lá abre
-   o cliente do Roblox nela. Cada conta tem seu perfil, então dá pra
-   deixar todas logadas, cada uma no seu.
-3. **Jogar** — aperta "Jogar" no card: abre a página inicial oficial
-   (`roblox.com/home`) no navegador padrão. "Login oficial" e
-   "Copiar username" continuam no card pra quando precisar.
+Cada conta tem um **perfil persistente próprio** no Edge ou Chrome
+(escolhido nas Options; automático = Edge, depois Chrome). A sessão
+de cada conta fica guardada pelo próprio navegador, então dá pra
+manter várias contas logadas ao mesmo tempo, cada uma no seu perfil
+— fechou o gerenciador, abriu amanhã, continua logado enquanto o
+Roblox não pedir autenticação de novo. O app nunca lê, copia ou
+guarda senha, cookie ou sessão.
+
+1. **Salvar conta** — adiciona só o username (avatar/skin vêm da API
+   pública). A senha nunca entra no app.
+2. **Autenticar** — no card, "🔑 Autenticar" abre o perfil daquela
+   conta na página oficial de login. Loga uma vez lá dentro e marca
+   "já loguei neste perfil" no card (indicador 🟢 perfil pronto; 🟡 =
+   perfil criado mas login não confirmado; ⚪ = primeiro login
+   pendente). O app só confere se a pasta do perfil existe — não lê
+   a sessão nem promete que ela continua válida.
+3. **Jogar nesta conta** — aperta "▶ Jogar nesta conta", escolhe o
+   jogo (favoritos, recentes e o último jogo daquela conta) e a
+   página oficial do jogo abre **no perfil dela**. Apertando Play
+   lá, o Roblox Player abre naquela conta — um Player por vez.
+
+Limitação importante: o protocolo `roblox://` não recebe
+identificação segura da conta do navegador; ele entra com quem já
+está logado no Player. Por isso o "▶ Entrar" da aba Games (servidor
+específico/VIP) usa a sessão atual do Player, e pra conta específica
+o caminho confiável é "👤 No perfil…" (ou o Jogar do card), que
+inicia a partir do perfil autenticado.
+
+## v0.5.0 (perfil persistente por conta + Jogar na conta certa)
+
+Corrige a falha do fluxo anterior: o Jogar não usava
+necessariamente a conta selecionada. Agora cada conta tem perfil
+persistente próprio no navegador e o Jogar é específico por conta:
+modal de escolha do jogo (favoritos/recentes/último jogo da conta,
+lembrado por conta) abrindo a página oficial do jogo no perfil
+dela (`open_account_browser` com destino validado no Rust:
+home/login/jogo, URL remontada de PlaceId u64). Botão Autenticar
+abre o perfil no login oficial; indicador honesto de perfil
+(marcação manual "já loguei" + existência da pasta do perfil via
+`account_profile_status`, sem ler conteúdo); navegador
+Edge/Chrome/Automático lembrado nas settings com fallback oferecido
+se o escolhido não existir; última conta utilizada persistida e
+destacada. Na aba Games, aviso explícito de que o Entrar via
+`roblox://` usa a sessão atual do Player e botão "👤 No perfil…"
+com seletor de conta. Sem senha/cookie/sessão no app, sem
+multi-instância, sem login automático.
 
 ## v0.4.1 (fluxo de adicionar conta)
 

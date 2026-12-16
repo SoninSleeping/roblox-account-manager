@@ -9,7 +9,7 @@
 <body>
 <aside>
   <h1>Roblox</h1>
-  <div class="ver">Account Manager · v0.4.1</div>
+  <div class="ver">Account Manager · v0.5.0</div>
   <nav id="nav">
     <button data-view="accounts" class="active">👤&nbsp; Accounts</button>
     <button data-view="groups">👥&nbsp; Groups</button>
@@ -50,6 +50,10 @@
       <input class="search" id="placeSearch" placeholder="Nome do jogo ou PlaceId..." aria-label="Buscar jogo por nome ou PlaceId">
       <button class="icon refresh-btn" id="searchGame">Buscar</button>
     </div>
+    <div class="section"><div class="panel">
+      <div class="opt"><div class="txt"><b>Qual conta entra?</b>
+        <small>“▶ Entrar” aqui usa o protocolo roblox://, que não identifica conta: entra quem já está logado no Roblox Player. Pra jogar numa conta específica, usa “👤 No perfil…” — abre a página oficial do jogo no perfil daquela conta e o Play de lá abre o Player nela.</small></div></div>
+    </div></div>
     <div class="section"><h4>Resultados da busca</h4><div class="panel" id="searchResults"></div></div>
     <div class="section"><h4>Favoritos e recentes</h4><div class="panel" id="gameList"></div></div>
     <div class="section"><h4 id="serverTitle">Servidores públicos</h4><div class="panel" id="serverList"></div></div>
@@ -88,6 +92,16 @@
         <input type="range" id="pollSecs" min="1" max="10" step="1" value="2" aria-label="Intervalo de monitoramento"><span class="val" id="pollSecsVal">2s</span></div>
     </div></div>
 
+    <div class="section"><h4>Perfis por conta</h4><div class="panel">
+      <div class="opt"><div class="txt"><b>Navegador dos perfis</b>
+        <small>Cada conta abre num perfil persistente próprio desse navegador, com a sessão guardada por ele. Automático usa o Edge e, se não tiver, o Chrome. Trocar de navegador cria perfis novos (precisa logar de novo neles).</small></div>
+        <select id="browserChoice" aria-label="Navegador dos perfis por conta">
+          <option value="auto">Automático</option>
+          <option value="edge">Microsoft Edge</option>
+          <option value="chrome">Google Chrome</option>
+        </select></div>
+    </div></div>
+
     <div class="section"><h4>Cliente</h4><div class="panel">
       <div class="opt"><div class="txt"><b>Bandeja do sistema (tray)</b>
         <small>Ligado: fechar a janela minimiza pra bandeja. Desligado: fechar sai do app de verdade.</small></div>
@@ -102,8 +116,8 @@
     </div></div>
 
     <div class="section"><h4>Sobre e privacidade</h4><div class="panel">
-      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.4.1</b>
-        <small>App pessoal, sem afiliação com a Roblox Corporation. Teus dados ficam só neste PC: nenhum servidor, nenhuma telemetria, nenhum cookie. A única rede é consultar as APIs públicas oficiais do Roblox pra buscar avatar/skin e display name pelo username. Sem senha do Roblox e sem cookie de sessão — login sempre na janela oficial, respeitando os Termos de Uso do Roblox.</small></div></div>
+      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.5.0</b>
+        <small>App pessoal, sem afiliação com a Roblox Corporation. Teus dados ficam só neste PC: nenhum servidor, nenhuma telemetria, nenhum cookie. A única rede é consultar as APIs públicas oficiais do Roblox pra buscar avatar/skin e display name pelo username. Sem senha do Roblox e sem cookie de sessão — cada conta loga na página oficial dentro do perfil de navegador dela, e a sessão fica guardada pelo navegador. O app nunca lê essa sessão; respeita os Termos de Uso do Roblox.</small></div></div>
       <div class="opt"><div class="txt"><b>Portabilidade dos teus dados</b>
         <small>Exporta tudo num arquivo teu pelo backup criptografado acima e importa onde quiser. O arquivo é teu, a senha é tua, nada passa por servidor.</small></div></div>
       <div class="opt link danger" id="wipeData"><div class="txt">
@@ -127,9 +141,10 @@
   <label>Notas (opcional)</label>
   <textarea id="newNotes" rows="2" maxlength="500" placeholder="Ex.: conta do evento, não mexer nos itens..."></textarea>
   <p class="note">Só o username é salvo aqui. A senha nunca entra neste app:
-  cada conta abre num perfil de navegador só dela — na primeira vez tu loga
-  na página oficial do Roblox dentro daquele perfil, e depois ela abre
-  direto naquela conta. A sessão fica guardada pelo próprio navegador.</p>
+  cada conta tem um perfil de navegador persistente só dela — na primeira
+  vez tu loga na página oficial do Roblox dentro daquele perfil, e a sessão
+  fica guardada pelo próprio navegador. Dá pra deixar várias contas logadas,
+  cada uma no seu perfil, e o Jogar abre o Player só da conta escolhida.</p>
   <button class="submit" id="confirmAdd">＋ Adicionar conta</button>
   <button class="cancel" data-close="modal">Cancelar</button>
 </dialog>
@@ -137,10 +152,25 @@
 <dialog id="addedModal">
   <h3 id="addedTitle">Conta salva</h3>
   <p id="addedText"></p>
-  <button class="submit" id="addedBrowser">🌐 Abrir conta no navegador</button>
+  <button class="submit" id="addedBrowser">🔑 Autenticar no perfil da conta</button>
   <button class="cancel" id="addedLogin">Abrir login oficial</button>
   <button class="cancel" id="addedCopy">Copiar username</button>
   <button class="cancel" data-close="addedModal">Agora não</button>
+</dialog>
+
+<dialog id="playModal">
+  <h3 id="playTitle">Jogar</h3>
+  <p id="playText"></p>
+  <div id="playGameList"></div>
+  <button class="submit" id="playHome">🏠 Página inicial no perfil</button>
+  <button class="cancel" data-close="playModal">Cancelar</button>
+</dialog>
+
+<dialog id="accountPickModal">
+  <h3 id="accountPickTitle">Abrir no perfil de qual conta?</h3>
+  <p>A página oficial do jogo abre no perfil da conta escolhida; apertando Play lá, o Roblox Player abre naquela conta.</p>
+  <div id="accountPickList"></div>
+  <button class="cancel" data-close="accountPickModal">Cancelar</button>
 </dialog>
 
 <dialog id="importModal">

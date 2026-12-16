@@ -138,3 +138,13 @@ button:disabled{opacity:.55;cursor:wait}
 .tag.active{background:var(--accent);color:var(--accent-text);font-weight:700;border-color:var(--accent)}
 .row .icon{padding:9px 6px}
 .browser-btn{display:block;width:100%;margin-bottom:8px;font-weight:600;color:var(--text)}
+
+/* --- v0.5.0: perfil persistente por conta --- */
+.card.is-last{border-color:var(--accent)}
+.tag.last{color:var(--accent-text);background:rgba(232,213,174,.25);font-weight:600}
+.tag.profile-ready{color:var(--green);border-color:rgba(127,201,127,.5)}
+.tag.profile-created{color:#e3c878;border-color:rgba(227,200,120,.45)}
+.tag.profile-pending{color:var(--muted)}
+.card .tag{margin:0 3px 8px}
+.profile-mark{font-size:12px;color:var(--muted)}
+#playGameList .opt,#accountPickList .opt{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--card)}

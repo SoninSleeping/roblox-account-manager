@@ -1,4 +1,4 @@
-// Backend Rust do gerenciador (v0.4.1).
+// Backend Rust do gerenciador (v0.5.0).
 // Regras permanentes: docs/SEGURANCA-BLUEPRINT.md (fronteira de
 // confiança, zero trust nos inputs, whitelist de URLs, zeroize).
 //
@@ -10,11 +10,13 @@
 mod logic;
 
 use logic::{
-    browser_profile_dir, decrypt_backup, encrypt_backup, is_roblox_player, is_wipe_file_name,
-    official_page_url, parse_accounts, parse_place_id, parse_state, parse_vip_link,
-    sanitize_api_text, valid_avatar_url, valid_game_instance_id, valid_link_code, valid_username,
-    validate_accounts, validate_open_url, validate_search_query, validate_state, Account, AppState,
-    GameEntry, ResolvedAccount, ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT, WIPE_FILE_NAMES,
+    browser_destination, browser_profile_dir, browser_profile_rel_path, decrypt_backup,
+    encrypt_backup, is_roblox_player, is_wipe_file_name, official_page_url, parse_accounts,
+    parse_place_id, parse_state, parse_vip_link, sanitize_api_text, valid_avatar_url,
+    valid_game_instance_id, valid_link_code, valid_username, validate_accounts,
+    validate_browser_choice, validate_open_url, validate_search_query, validate_state, Account,
+    AppState, GameEntry, ResolvedAccount, ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT,
+    WIPE_FILE_NAMES,
 };
 use serde::Serialize;
 use std::io::Write as _;
@@ -480,57 +482,91 @@ fn open_official_page(page: String) -> Result<(), String> {
     open_url_validated(&url)
 }
 
-/// Abre a conta num perfil de navegador separado (Edge ou Chrome,
-/// caminhos fixos conhecidos do Windows, sem shell, argumentos em
-/// array). Na primeira vez a pessoa loga na página oficial dentro
-/// daquele perfil; a sessão fica guardada pelo próprio navegador e
-/// o Play dali abre o cliente naquela conta. O app nunca lê, copia
-/// ou guarda cookie/senha/sessão — só lança o navegador.
-#[tauri::command]
-fn open_account_browser(username: String) -> Result<(), String> {
-    let profile = browser_profile_dir(username.trim())?;
-    let url = validate_open_url(official_page_url("home")?)?.to_string();
-    #[cfg(target_os = "windows")]
-    {
-        let mut candidates: Vec<PathBuf> = Vec::new();
-        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
-            if let Some(base) = std::env::var_os(var) {
-                candidates.push(
-                    PathBuf::from(&base)
-                        .join("Microsoft")
-                        .join("Edge")
-                        .join("Application")
-                        .join("msedge.exe"),
-                );
-                candidates.push(
-                    PathBuf::from(&base)
-                        .join("Google")
-                        .join("Chrome")
-                        .join("Application")
-                        .join("chrome.exe"),
-                );
-            }
-        }
-        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            candidates.push(
-                PathBuf::from(&local)
-                    .join("Google")
-                    .join("Chrome")
-                    .join("Application")
-                    .join("chrome.exe"),
-            );
-            candidates.push(
-                PathBuf::from(&local)
+/// Executáveis conhecidos do Edge/Chrome no Windows, por navegador
+/// e em ordem de preferência. Caminhos fixos montados de variáveis
+/// do sistema — nenhum caminho vem do frontend.
+#[cfg(target_os = "windows")]
+fn browser_candidates() -> Vec<(&'static str, PathBuf)> {
+    let mut out: Vec<(&'static str, PathBuf)> = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(base) = std::env::var_os(var) {
+            out.push((
+                "edge",
+                PathBuf::from(&base)
                     .join("Microsoft")
                     .join("Edge")
                     .join("Application")
                     .join("msedge.exe"),
-            );
+            ));
+            out.push((
+                "chrome",
+                PathBuf::from(&base)
+                    .join("Google")
+                    .join("Chrome")
+                    .join("Application")
+                    .join("chrome.exe"),
+            ));
         }
-        let exe = candidates
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        out.push((
+            "chrome",
+            PathBuf::from(&local)
+                .join("Google")
+                .join("Chrome")
+                .join("Application")
+                .join("chrome.exe"),
+        ));
+        out.push((
+            "edge",
+            PathBuf::from(&local)
+                .join("Microsoft")
+                .join("Edge")
+                .join("Application")
+                .join("msedge.exe"),
+        ));
+    }
+    out
+}
+
+/// Abre a conta no perfil persistente dela (Edge ou Chrome,
+/// caminhos fixos, sem shell, argumentos em array), direto no
+/// destino pedido: página inicial, login oficial ou página do
+/// jogo. Regra central da v0.5.0: cada conta tem seu perfil com a
+/// sessão guardada pelo próprio navegador — várias contas podem
+/// ficar logadas em perfis separados, e o Jogar abre a página do
+/// jogo no perfil da conta escolhida pra o Play de lá iniciar o
+/// Player nela (um Player por vez). O app nunca lê, copia ou
+/// guarda cookie/senha/sessão — só lança o navegador.
+/// `browser`: "auto" (Edge, depois Chrome), "edge" ou "chrome"
+/// (escolha lembrada nas settings); se o escolhido não existir,
+/// erro claro pra UI oferecer o automático.
+#[tauri::command]
+fn open_account_browser(
+    username: String,
+    destination: Option<String>,
+    place_id: Option<String>,
+    browser: Option<String>,
+) -> Result<(), String> {
+    let profile = browser_profile_dir(username.trim())?;
+    let place = match place_id {
+        Some(raw) => Some(parse_place_id(&raw)?),
+        None => None,
+    };
+    let dest = browser_destination(destination.as_deref().unwrap_or("home"), place)?;
+    let url = validate_open_url(&dest)?.to_string();
+    let choice = validate_browser_choice(browser.as_deref().unwrap_or("auto"))?;
+    #[cfg(target_os = "windows")]
+    {
+        let exe = browser_candidates()
             .into_iter()
-            .find(|p| p.is_file())
-            .ok_or("Edge/Chrome não encontrado neste PC")?;
+            .find(|(kind, path)| (choice == "auto" || *kind == choice) && path.is_file())
+            .map(|(_, path)| path)
+            .ok_or_else(|| match choice.as_str() {
+                "edge" => "Microsoft Edge não encontrado neste PC".to_string(),
+                "chrome" => "Google Chrome não encontrado neste PC".to_string(),
+                _ => "Edge/Chrome não encontrado neste PC".to_string(),
+            })?;
         std::process::Command::new(exe)
             .arg(format!("--profile-directory={profile}"))
             .arg("--no-first-run")
@@ -541,8 +577,46 @@ fn open_account_browser(username: String) -> Result<(), String> {
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (profile, url);
+        let _ = (profile, url, choice);
         Err("perfil de navegador por conta só no Windows".into())
+    }
+}
+
+/// Indicador honesto de perfil: só confere se a PASTA do perfil da
+/// conta existe no User Data do navegador (existência de diretório,
+/// sem ler conteúdo, cookie ou sessão). Pasta existir quer dizer
+/// "perfil já foi criado/aberto" — não promete sessão válida; quem
+/// confirma o login é a marcação manual do usuário na UI.
+#[tauri::command]
+fn account_profile_status(username: String, browser: Option<String>) -> Result<bool, String> {
+    // Valida username e escolha mesmo fora do Windows.
+    let _ = browser_profile_dir(username.trim())?;
+    let choice = validate_browser_choice(browser.as_deref().unwrap_or("auto"))?;
+    #[cfg(target_os = "windows")]
+    {
+        let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+            return Ok(false);
+        };
+        let kinds: &[&str] = match choice.as_str() {
+            "edge" => &["edge"],
+            "chrome" => &["chrome"],
+            _ => &["edge", "chrome"],
+        };
+        for kind in kinds {
+            let mut path = PathBuf::from(&local);
+            for part in browser_profile_rel_path(kind, username.trim())? {
+                path.push(part);
+            }
+            if path.is_dir() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = choice;
+        Ok(false)
     }
 }
 
@@ -848,6 +922,7 @@ pub fn run() {
             open_roblox,
             open_official_page,
             open_account_browser,
+            account_profile_status,
             join_game,
             join_vip_link,
             open_link,

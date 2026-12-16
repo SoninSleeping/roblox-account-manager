@@ -19,7 +19,7 @@ const MAX_ACCOUNTS: usize = 500;
 pub(crate) const MAX_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const MAX_ACCOUNTS_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PASSWORD_CHARS: usize = 1024;
-pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.4.1 (organizador local de contas)";
+pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.5.0 (organizador local de contas)";
 // Argon2id dos backups novos (v2): 64 MiB, 3 iterações, 1 lane —
 // acima do mínimo OWASP (19 MiB/2). Os parâmetros vão gravados no
 // arquivo; backups v1 (default da crate) continuam abrindo.
@@ -50,6 +50,14 @@ pub struct Account {
     /// URL pública do avatar (skin) no CDN do Roblox (rbxcdn.com).
     #[serde(default)]
     pub avatar_url: Option<String>,
+    /// Marcação manual do usuário: "já loguei neste perfil".
+    /// Só um lembrete local — o app não lê a sessão do navegador
+    /// nem promete que ela continua válida.
+    #[serde(default)]
+    pub profile_ready: bool,
+    /// Último jogo aberto a partir do perfil desta conta.
+    #[serde(default)]
+    pub last_place_id: Option<u64>,
 }
 
 #[derive(Serialize, Clone)]
@@ -154,6 +162,53 @@ pub(crate) fn browser_profile_dir(username: &str) -> Result<String, String> {
     Ok(format!("roblox-{clean}"))
 }
 
+/// Destino dentro do perfil da conta. O frontend só manda o nome
+/// ("home"/"login"/"game") e, no jogo, o PlaceId — a URL é sempre
+/// remontada aqui a partir de constantes + u64 validado. É assim
+/// que o Jogar abre o Player na conta certa: a página oficial do
+/// jogo abre no perfil autenticado daquela conta e o Play de lá
+/// usa a sessão daquele perfil. O protocolo roblox:// sozinho não
+/// identifica conta nenhuma — ele usa a sessão atual do Player.
+pub(crate) fn browser_destination(dest: &str, place_id: Option<u64>) -> Result<String, String> {
+    match dest.trim() {
+        "home" => Ok("https://www.roblox.com/home".into()),
+        "login" => Ok("https://www.roblox.com/login".into()),
+        "game" => match place_id {
+            Some(id) if id > 0 => Ok(format!("https://www.roblox.com/games/{id}")),
+            _ => Err("jogo inválido pra abrir no perfil".into()),
+        },
+        _ => Err("destino desconhecido no perfil da conta".into()),
+    }
+}
+
+/// Navegador dos perfis: escolha lembrada nas settings.
+/// "auto" = primeiro encontrado (Edge, depois Chrome).
+pub(crate) fn validate_browser_choice(raw: &str) -> Result<String, String> {
+    match raw.trim().to_lowercase().as_str() {
+        "auto" | "edge" | "chrome" => Ok(raw.trim().to_lowercase()),
+        _ => Err("navegador inválido (auto, edge ou chrome)".into()),
+    }
+}
+
+/// Componentes do caminho da pasta do perfil dentro do
+/// LOCALAPPDATA, por navegador. Só serve pra conferir se a pasta
+/// EXISTE (indicador honesto de "perfil criado") — o app nunca lê
+/// o conteúdo dela, muito menos cookie/sessão.
+pub(crate) fn browser_profile_rel_path(
+    browser: &str,
+    username: &str,
+) -> Result<Vec<String>, String> {
+    let profile = browser_profile_dir(username)?;
+    let base: &[&str] = match browser {
+        "edge" => &["Microsoft", "Edge", "User Data"],
+        "chrome" => &["Google", "Chrome", "User Data"],
+        _ => return Err("navegador inválido (edge ou chrome)".into()),
+    };
+    let mut parts: Vec<String> = base.iter().map(|s| s.to_string()).collect();
+    parts.push(profile);
+    Ok(parts)
+}
+
 /// Arquivos locais que o comando "apagar todos os dados" pode
 /// remover — e só eles. Nome exato, sem caminho: qualquer outra
 /// coisa na pasta de dados fica intocada (LGPD: exclusão de dados).
@@ -205,6 +260,9 @@ pub(crate) fn validate_accounts(accounts: Vec<Account>) -> Result<Vec<Account>, 
         check_len(&a.role, 60, "role")?;
         check_len(&a.device, 60, "device")?;
         check_len(&a.last_used, 40, "last_used")?;
+        if a.last_place_id == Some(0) {
+            return Err("último jogo da conta inválido".into());
+        }
         if let Some(url) = &a.avatar_url {
             if !valid_avatar_url(url) {
                 return Err("avatar_url fora do CDN oficial do Roblox".into());
@@ -252,6 +310,9 @@ pub struct Settings {
     pub ram_alert_gb: f32,
     #[serde(default = "default_true")]
     pub close_to_tray: bool,
+    /// Navegador dos perfis por conta: "auto" | "edge" | "chrome".
+    #[serde(default = "default_browser")]
+    pub browser: String,
 }
 fn default_accent() -> String {
     "#e8d5ae".into()
@@ -265,6 +326,9 @@ fn default_poll_secs() -> u32 {
 fn default_ram_alert_gb() -> f32 {
     3.0
 }
+fn default_browser() -> String {
+    "auto".into()
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -273,6 +337,7 @@ impl Default for Settings {
             poll_secs: 2,
             ram_alert_gb: 3.0,
             close_to_tray: true,
+            browser: default_browser(),
         }
     }
 }
@@ -289,6 +354,7 @@ pub(crate) fn validate_settings(mut s: Settings) -> Result<Settings, String> {
     if !s.ram_alert_gb.is_finite() || !(0.5..=16.0).contains(&s.ram_alert_gb) {
         return Err("limite de alerta de RAM inválido".into());
     }
+    s.browser = validate_browser_choice(&s.browser)?;
     Ok(s)
 }
 
@@ -382,11 +448,19 @@ pub struct AppState {
     pub groups: Vec<String>,
     #[serde(default)]
     pub games: Vec<GameEntry>,
+    /// Última conta aberta/jogada a partir do perfil dela.
+    #[serde(default)]
+    pub last_account: Option<String>,
 }
 pub(crate) fn validate_state(mut state: AppState) -> Result<AppState, String> {
     state.settings = validate_settings(state.settings)?;
     state.groups = validate_groups(state.groups)?;
     state.games = validate_games(state.games)?;
+    if let Some(name) = &state.last_account {
+        if !valid_username(name) {
+            return Err("última conta inválida".into());
+        }
+    }
     Ok(state)
 }
 pub(crate) fn parse_state(raw: &str) -> Result<AppState, String> {
@@ -653,6 +727,8 @@ mod tests {
             role: Some("Jogando · este PC".into()),
             device: None,
             avatar_url: Some("https://tr.rbxcdn.com/abc/150/150/Image/Png".into()),
+            profile_ready: false,
+            last_place_id: None,
         }
     }
 
@@ -876,6 +952,84 @@ mod tests {
         );
         assert!(parse_vip_link("https://www.roblox.com/games/1818/Crossroads").is_err());
         assert!(parse_vip_link("roblox://placeId=1818&linkCode=abcDEF123_-xyz").is_ok());
+    }
+
+    #[test]
+    fn browser_destination_and_profile_path() {
+        assert_eq!(
+            browser_destination("home", None).unwrap(),
+            "https://www.roblox.com/home"
+        );
+        assert_eq!(
+            browser_destination("login", None).unwrap(),
+            "https://www.roblox.com/login"
+        );
+        assert_eq!(
+            browser_destination("game", Some(1818)).unwrap(),
+            "https://www.roblox.com/games/1818"
+        );
+        // Jogo sem PlaceId válido não abre; destino livre não existe.
+        assert!(browser_destination("game", None).is_err());
+        assert!(browser_destination("game", Some(0)).is_err());
+        assert!(browser_destination("https://evil.com", None).is_err());
+        assert!(browser_destination("../login", None).is_err());
+        assert!(validate_open_url(&browser_destination("game", Some(1818)).unwrap()).is_ok());
+
+        assert_eq!(validate_browser_choice("Edge").unwrap(), "edge");
+        assert_eq!(validate_browser_choice(" auto ").unwrap(), "auto");
+        assert!(validate_browser_choice("firefox").is_err());
+        assert!(validate_browser_choice("edge;rm").is_err());
+
+        assert_eq!(
+            browser_profile_rel_path("edge", "Conta_Teste1").unwrap(),
+            vec!["Microsoft", "Edge", "User Data", "roblox-conta_teste1"]
+        );
+        assert_eq!(
+            browser_profile_rel_path("chrome", "conta_dois").unwrap(),
+            vec!["Google", "Chrome", "User Data", "roblox-conta_dois"]
+        );
+        assert!(browser_profile_rel_path("auto", "conta_dois").is_err());
+        assert!(browser_profile_rel_path("edge", "../evil").is_err());
+    }
+
+    #[test]
+    fn state_browser_and_last_account() {
+        // app-state.json antigo (sem browser/last_account) continua abrindo.
+        let st = parse_state("{}").unwrap();
+        assert_eq!(st.settings.browser, "auto");
+        assert!(st.last_account.is_none());
+        let st = validate_state(AppState {
+            settings: Settings {
+                browser: "CHROME".into(),
+                ..Default::default()
+            },
+            last_account: Some("conta_um".into()),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(st.settings.browser, "chrome");
+        let st = AppState {
+            settings: Settings {
+                browser: "opera".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(validate_state(st).is_err());
+        let st = AppState {
+            last_account: Some("nome com espaço".into()),
+            ..Default::default()
+        };
+        assert!(validate_state(st).is_err());
+        // Conta antiga sem os campos novos continua parseando, e
+        // last_place_id zerado é rejeitado.
+        let raw = r#"[{"username":"conta_antiga","group":"Alt"}]"#;
+        let parsed = parse_accounts(raw).unwrap();
+        assert!(!parsed[0].profile_ready);
+        assert!(parsed[0].last_place_id.is_none());
+        let mut bad = account("conta_um");
+        bad.last_place_id = Some(0);
+        assert!(validate_accounts(vec![bad]).is_err());
     }
 
     #[test]

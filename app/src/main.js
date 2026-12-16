@@ -1,4 +1,4 @@
-// Frontend do organizador (v0.4.1).
+// Frontend do organizador (v0.5.0).
 // Blueprint de segurança: renderização só com createElement/
 // textContent/setAttribute — nenhuma inserção de HTML com dados dinâmicos.
 // No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
@@ -16,7 +16,9 @@ let accounts = isTauri
       { name: "alt_de_teste", id: "000000002", group: "Alt", running: false, papel: "AFK · celular", lastUsed: daysAgo(3) },
       { name: "storage_itens", id: "000000003", group: "Storage", running: false, papel: "Storage", lastUsed: daysAgo(24) },
     ];
-let settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true };
+let settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto" };
+let lastAccount = null; // username da última conta aberta pelo perfil
+let profileDirs = {}; // username -> pasta do perfil existe? (só existência, via Rust)
 let groups = [...DEFAULT_GROUPS];
 let games = []; // {placeId, universeId, name, iconUrl, favorite, lastPlayed, playing}
 let searchResults = [];
@@ -60,7 +62,8 @@ function toBackend(a) {
     user_id: /^\d+$/.test(a.id ?? "") ? Number(a.id) : null,
     group: a.group, favorite: !!a.fav, last_used: a.lastUsed ?? null,
     notes: a.notes ?? null, role: a.papel ?? null, device: a.device ?? null,
-    avatar_url: a.avatarUrl ?? null,
+    avatar_url: a.avatarUrl ?? null, profile_ready: !!a.profileReady,
+    last_place_id: a.lastPlaceId ?? null,
   };
 }
 function fromBackend(a) {
@@ -70,6 +73,7 @@ function fromBackend(a) {
     avatarUrl: a.avatar_url ?? null, group: a.group, fav: !!a.favorite,
     lastUsed: a.last_used ?? null, notes: a.notes ?? null,
     papel: a.role ?? "", device: a.device ?? null, running: false,
+    profileReady: !!a.profile_ready, lastPlaceId: a.last_place_id ?? null,
   };
 }
 function stateToBackend() {
@@ -77,8 +81,9 @@ function stateToBackend() {
     settings: {
       accent: settings.accent, show_stats: settings.showStats,
       poll_secs: settings.pollSecs, ram_alert_gb: settings.ramAlertGb,
-      close_to_tray: settings.closeToTray,
+      close_to_tray: settings.closeToTray, browser: settings.browser,
     },
+    last_account: lastAccount,
     groups,
     games: games.map((g) => ({
       place_id: g.placeId, universe_id: g.universeId ?? null, name: g.name,
@@ -93,7 +98,9 @@ function stateFromBackend(st) {
     accent: s.accent || "#e8d5ae", showStats: s.show_stats !== false,
     pollSecs: s.poll_secs || 2, ramAlertGb: s.ram_alert_gb || 3,
     closeToTray: s.close_to_tray !== false,
+    browser: ["edge", "chrome"].includes(s.browser) ? s.browser : "auto",
   };
+  lastAccount = st.last_account ?? null;
   groups = st.groups?.length ? st.groups : [...DEFAULT_GROUPS];
   games = (st.games || []).map((g) => ({
     placeId: g.place_id, universeId: g.universe_id ?? null, name: g.name,
@@ -190,9 +197,11 @@ function render(animate = false) {
       : days === 0 ? "usada hoje"
       : "último uso há " + days + "d" + (days >= 20 ? " ●" : "");
     const isActive = (a.papel || "").includes("este PC");
+    const isLast = lastAccount === a.name;
     const card = el("article",
       "card" + (a.running ? " is-running" : "") + (a.fav ? " is-fav" : "") +
-      (isActive ? " is-active" : "") + (animate ? " enter" : ""));
+      (isActive ? " is-active" : "") + (isLast ? " is-last" : "") +
+      (animate ? " enter" : ""));
     if (animate) card.style.setProperty("--i", Math.min(i, 12));
     card.appendChild(avatarEl(a, i));
     card.appendChild(el("h3", null, a.displayName || a.name));
@@ -200,6 +209,18 @@ function render(animate = false) {
     const tag = el("span", "tag" + (isActive ? " active" : ""),
       isActive ? "● conta ativa neste PC" : a.group + (a.running ? " · rodando" : ""));
     card.appendChild(tag);
+    if (isLast) card.appendChild(el("span", "tag last", "↩ última conta usada"));
+    // Indicador honesto: marcação manual manda; pasta do perfil
+    // existir só diz que ele já foi criado (sessão é do navegador).
+    const profileTag = a.profileReady
+      ? el("span", "tag profile-ready", "🟢 perfil pronto")
+      : profileDirs[a.name]
+        ? el("span", "tag profile-created", "🟡 perfil criado — confirma o login")
+        : el("span", "tag profile-pending", "⚪ primeiro login pendente");
+    profileTag.title = a.profileReady
+      ? "Tu marcou que já logou neste perfil. A sessão fica no navegador; se o Roblox pedir login de novo, usa Autenticar."
+      : "O app não lê a sessão do navegador. Loga na página oficial dentro do perfil e marca “já loguei”.";
+    card.appendChild(profileTag);
     card.appendChild(el("p", null, a.papel || ""));
     if (a.notes) card.appendChild(el("p", "notes", a.notes));
     card.appendChild(el("p", null, lastTxt));
@@ -226,17 +247,21 @@ function render(animate = false) {
     card.appendChild(row);
     const row2 = el("div", "row");
     row2.append(
-      actionButton("icon", "⧉ Copiar username", "copy-user", a.name,
-        "Copiar o username de " + a.name + " pra colar no login oficial"),
-      actionButton("icon", "🔑 Login oficial", "login", a.name,
-        "Abrir a página oficial de login do Roblox")
+      actionButton("icon", "🔑 Autenticar", "auth", a.name,
+        "Abrir o perfil de " + a.name + " na página oficial de login"),
+      actionButton("icon", "⧉ Username", "copy-user", a.name,
+        "Copiar o username de " + a.name + " pra colar no login oficial")
     );
     card.appendChild(row2);
-    card.appendChild(actionButton("icon browser-btn", "🌐 Abrir conta no navegador",
+    card.appendChild(actionButton("icon browser-btn", "🌐 Abrir perfil da conta",
       "browser", a.name,
-      "Abre " + a.name + " num perfil de navegador só dela: primeira vez loga na página oficial, depois abre direto na conta"));
-    card.appendChild(actionButton("launch", "▶ Jogar", "launch", a.name,
-      "Abrir a página inicial oficial do Roblox (conta da sessão do PC)"));
+      "Abre o perfil persistente de " + a.name + " na página inicial oficial; a sessão fica no navegador"));
+    card.appendChild(actionButton("icon browser-btn profile-mark",
+      a.profileReady ? "✓ Já loguei neste perfil (desmarcar)" : "Marcar: já loguei neste perfil",
+      "profile-mark", a.name,
+      "Marcação tua de que o login já foi feito no perfil de " + a.name));
+    card.appendChild(actionButton("launch", "▶ Jogar nesta conta", "launch", a.name,
+      "Escolher o jogo e abrir no perfil de " + a.name + "; o Play lá abre o Player nesta conta"));
     return card;
   });
   const add = actionButton("add", null, "add", "", "Adicionar conta");
@@ -309,8 +334,10 @@ function gameRow(g, kind) {
   const srvBtn = actionButton("icon game-enter", "Servidores", "game-servers",
     String(g.placeId), "Ver servidores públicos de " + g.name);
   const playBtn = actionButton("icon game-enter play", "▶ Entrar", "game-play",
-    String(g.placeId), "Entrar em " + g.name);
-  row.append(gameIcon(g), txt, favBtn, srvBtn, playBtn);
+    String(g.placeId), "Entrar em " + g.name + " com a conta logada no Player (roblox://)");
+  const profileBtn = actionButton("icon game-enter", "👤 No perfil…", "game-profile",
+    String(g.placeId), "Abrir " + g.name + " no perfil de uma conta escolhida");
+  row.append(gameIcon(g), txt, favBtn, srvBtn, profileBtn, playBtn);
   return row;
 }
 function renderGames() {
@@ -462,25 +489,131 @@ async function officialLogin(a) {
     toast(a.name + " agora é a conta ativa deste PC");
   }
 }
-async function openAccountBrowser(a) {
-  if (!isTauri) return toast("Protótipo: abriria o navegador num perfil só de " + a.name);
-  try {
-    await invoke("open_account_browser", { username: a.name });
-    a.lastUsed = new Date().toISOString();
-    await persist();
-    render();
-    toast("Perfil de " + a.name + " aberto — primeira vez loga na página oficial, depois abre direto nela");
-  } catch (e) {
-    toast(errText(e) + " — abrindo o login oficial padrão", true);
-    await officialLogin(a);
+// Abre o perfil persistente da conta no destino pedido
+// ("home" | "login" | "game"). A sessão é do navegador; o app só
+// lança o navegador certo no perfil certo.
+async function openAccountBrowser(a, destination = "home", game = null) {
+  if (!isTauri) {
+    toast("Protótipo: abriria o perfil de " + a.name +
+      (game ? " na página de " + game.name : destination === "login" ? " no login oficial" : " na página inicial"));
+    return true;
   }
-}
-async function launch(a) {
+  const args = {
+    username: a.name, destination,
+    placeId: game ? String(game.placeId) : null,
+    browser: settings.browser,
+  };
+  try {
+    await invoke("open_account_browser", args);
+  } catch (e) {
+    const msg = errText(e);
+    // Navegador escolhido não existe: oferece o automático.
+    if (settings.browser !== "auto" && msg.includes("não encontrado") &&
+        confirm(msg + ". Abrir com o navegador automático (Edge, depois Chrome)?")) {
+      try { await invoke("open_account_browser", { ...args, browser: "auto" }); }
+      catch (e2) { toast(errText(e2), true); return false; }
+    } else if (msg.includes("não encontrado")) {
+      toast(msg + " — abrindo o login oficial padrão", true);
+      await officialLogin(a);
+      return false;
+    } else {
+      toast(msg, true);
+      return false;
+    }
+  }
   a.lastUsed = new Date().toISOString();
-  if (await openOfficial("home", "a página inicial oficial do Roblox"))
-    toast("Abrindo a página inicial do Roblox… (conta logada é a da sessão do PC)");
+  lastAccount = a.name;
+  if (game) {
+    a.lastPlaceId = game.placeId;
+    const entry = rememberGame(game);
+    entry.lastPlayed = new Date().toISOString();
+    persistState();
+    renderGames();
+  }
   await persist();
+  persistState();
   render();
+  refreshProfileDirs();
+  toast(game
+    ? "Página de " + game.name + " aberta no perfil de " + a.name + " — aperta Play lá e o Player abre nesta conta"
+    : destination === "login"
+      ? "Perfil de " + a.name + " aberto no login oficial — loga lá e depois marca “já loguei” no card"
+      : "Perfil de " + a.name + " aberto — a sessão fica no navegador");
+  return true;
+}
+// Só existência da pasta do perfil (Rust não lê conteúdo/sessão).
+async function refreshProfileDirs() {
+  if (!isTauri) return;
+  let changed = false;
+  for (const a of accounts) {
+    try {
+      const exists = await invoke("account_profile_status",
+        { username: a.name, browser: settings.browser });
+      if (profileDirs[a.name] !== exists) { profileDirs[a.name] = exists; changed = true; }
+    } catch { /* indicador é opcional */ }
+  }
+  if (changed && !document.getElementById("view-accounts").classList.contains("hidden"))
+    render();
+}
+// Jogar por conta: escolhe o jogo (favoritos/recentes/último da
+// conta) e abre a página oficial dele no perfil dela.
+function openPlayModal(a) {
+  document.getElementById("playTitle").textContent = "Jogar como " + a.name;
+  document.getElementById("playText").textContent =
+    "Escolhe o jogo: a página oficial dele abre no perfil de " + a.name +
+    " e o Play de lá inicia o Roblox Player nesta conta. " +
+    (a.profileReady ? "" : "Se ainda não logou neste perfil, usa Autenticar no card primeiro.");
+  const favs = games.filter((g) => g.favorite);
+  const recents = games.filter((g) => !g.favorite)
+    .sort((x, y) => (y.lastPlayed || "").localeCompare(x.lastPlayed || ""));
+  const ordered = [...favs, ...recents];
+  const last = ordered.find((g) => g.placeId === a.lastPlaceId);
+  const list = last ? [last, ...ordered.filter((g) => g !== last)] : ordered;
+  const box = document.getElementById("playGameList");
+  box.replaceChildren(...(list.length
+    ? list.map((g) => {
+        const row = el("div", "opt");
+        const txt = el("div", "txt");
+        txt.append(el("b", null, g.name),
+          el("small", null, [g === last ? "último jogo desta conta" : g.favorite ? "★ favorito" : "recente",
+            fmtPlayers(g.playing)].filter(Boolean).join(" · ")));
+        const btn = actionButton("icon game-enter play", "▶ Abrir no perfil",
+          "play-in-profile", String(g.placeId), "Abrir " + g.name + " no perfil de " + a.name);
+        btn.dataset.account = a.name;
+        row.append(gameIcon(g), txt, btn);
+        return row;
+      })
+    : [el("div", "opt empty",
+        "Nenhum jogo salvo ainda — busca na aba Games, ou abre a página inicial no perfil e escolhe lá.")]));
+  document.getElementById("playHome").onclick = async () => {
+    document.getElementById("playModal").close();
+    await openAccountBrowser(a, "home");
+  };
+  openModal("playModal");
+}
+// Da aba Games: escolher a conta cujo perfil abre o jogo.
+function openAccountPicker(game) {
+  document.getElementById("accountPickTitle").textContent =
+    "Abrir " + game.name + " no perfil de qual conta?";
+  const box = document.getElementById("accountPickList");
+  box.replaceChildren(...(accounts.length
+    ? accounts.map((a) => {
+        const row = el("div", "opt");
+        const txt = el("div", "txt");
+        txt.append(el("b", null, a.displayName || a.name),
+          el("small", null, "@" + a.name + " · " +
+            (a.profileReady ? "🟢 perfil pronto"
+              : profileDirs[a.name] ? "🟡 perfil criado — confirma o login"
+              : "⚪ primeiro login pendente") +
+            (lastAccount === a.name ? " · ↩ última usada" : "")));
+        const btn = actionButton("icon game-enter play", "▶ Abrir",
+          "pick-account", a.name, "Abrir " + game.name + " no perfil de " + a.name);
+        btn.dataset.placeId = String(game.placeId);
+        row.append(txt, btn);
+        return row;
+      })
+    : [el("div", "opt empty", "Nenhuma conta salva ainda — adiciona uma na aba Accounts.")]));
+  openModal("accountPickModal");
 }
 function openModal(id, ev) {
   const modal = document.getElementById(id);
@@ -542,15 +675,38 @@ document.addEventListener("click", async (ev) => {
     } else if (a && action === "remove") {
       if (!confirm(`Remover ${a.name} do organizador? (não apaga a conta do Roblox)`)) return;
       accounts = accounts.filter((x) => x.name !== name);
+      if (lastAccount === name) { lastAccount = null; persistState(); }
       await persist(); render(); renderGroups();
       toast(name + " removida");
     } else if (a && action === "refresh") {
       btn.textContent = "…";
       await refreshAvatar(a);
-    } else if (a && action === "launch") await launch(a);
+    } else if (a && action === "launch") openPlayModal(a);
     else if (a && action === "copy-user") await copyUsername(a);
     else if (a && action === "login") await officialLogin(a);
-    else if (a && action === "browser") await openAccountBrowser(a);
+    else if (a && action === "auth") await openAccountBrowser(a, "login");
+    else if (a && action === "browser") await openAccountBrowser(a, "home");
+    else if (a && action === "profile-mark") {
+      a.profileReady = !a.profileReady;
+      await persist();
+      render();
+      toast(a.profileReady
+        ? a.name + ": perfil marcado como pronto 🟢"
+        : a.name + ": marcação de login removida");
+    } else if (action === "play-in-profile") {
+      const acc = accounts.find((x) => x.name === btn.dataset.account);
+      const g = games.find((x) => x.placeId === placeId);
+      document.getElementById("playModal").close();
+      if (acc && g) await openAccountBrowser(acc, "game", g);
+    } else if (game && action === "game-profile") {
+      openAccountPicker(game);
+    } else if (action === "pick-account") {
+      const acc = accounts.find((x) => x.name === name);
+      const g = [...searchResults, ...games]
+        .find((x) => x.placeId === Number(btn.dataset.placeId));
+      document.getElementById("accountPickModal").close();
+      if (acc && g) await openAccountBrowser(acc, "game", g);
+    }
     else if (game && action === "game-play") await playGame(game);
     else if (game && action === "game-fav") {
       const entry = rememberGame(game);
@@ -626,8 +782,9 @@ document.getElementById("confirmAdd").onclick = async (ev) => {
   document.getElementById("addedTitle").textContent = a.name + " salva ✓";
   document.getElementById("addedText").textContent =
     "Só o username ficou salvo aqui — a senha nunca entra neste app. " +
-    "Abre a conta no navegador (perfil só dela) e loga na página oficial; " +
-    "depois ela abre direto nessa conta, sem digitar de novo.";
+    "Autentica no perfil dela: loga uma vez na página oficial dentro " +
+    "daquele perfil e a sessão fica no navegador. Depois o Jogar abre " +
+    "o Player direto nessa conta, e tu marca “já loguei” no card.";
   document.getElementById("addedLogin").onclick = async () => {
     document.getElementById("addedModal").close();
     await officialLogin(a);
@@ -635,7 +792,7 @@ document.getElementById("confirmAdd").onclick = async (ev) => {
   document.getElementById("addedCopy").onclick = () => copyUsername(a);
   document.getElementById("addedBrowser").onclick = async () => {
     document.getElementById("addedModal").close();
-    await openAccountBrowser(a);
+    await openAccountBrowser(a, "login");
   };
   openModal("addedModal");
 };
@@ -734,7 +891,8 @@ document.getElementById("wipeData").onclick = async () => {
     if (isTauri) await invoke("wipe_local_data");
     else { localStorage.removeItem("organizador-contas"); localStorage.removeItem("organizador-estado"); }
     accounts = []; games = []; groups = [...DEFAULT_GROUPS];
-    settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true };
+    lastAccount = null; profileDirs = {};
+    settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto" };
     applySettings(); render(true); renderGroups(); renderGames();
     toast("Dados locais apagados");
   } catch (e) { toast("Não consegui apagar: " + errText(e), true); }
@@ -831,6 +989,7 @@ function applySettings() {
   const poll = document.getElementById("pollSecs");
   poll.value = settings.pollSecs;
   document.getElementById("pollSecsVal").textContent = settings.pollSecs + "s";
+  document.getElementById("browserChoice").value = settings.browser;
 }
 document.getElementById("search").oninput = () => render(true);
 document.getElementById("groupFilter").onchange = () => render(true);
@@ -855,6 +1014,14 @@ document.getElementById("ramAlert").oninput = (e) => {
   settings.ramAlertGb = Number(e.target.value);
   document.getElementById("ramAlertVal").textContent = e.target.value + " GB";
   persistState();
+};
+document.getElementById("browserChoice").onchange = (e) => {
+  settings.browser = e.target.value;
+  persistState();
+  profileDirs = {};
+  refreshProfileDirs();
+  toast("Navegador dos perfis salvo: " +
+    ({ auto: "Automático", edge: "Microsoft Edge", chrome: "Google Chrome" })[settings.browser]);
 };
 document.getElementById("pollSecs").oninput = (e) => {
   settings.pollSecs = Number(e.target.value);
@@ -920,6 +1087,7 @@ async function boot() {
     for (const a of accounts) if (!groups.includes(a.group)) groups.push(a.group);
     applySettings();
     render(true); renderGroups(); renderGames();
+    refreshProfileDirs();
     const loop = async () => {
       await pollOnce();
       setTimeout(loop, settings.pollSecs * 1000);
