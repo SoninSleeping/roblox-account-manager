@@ -19,7 +19,7 @@ const MAX_ACCOUNTS: usize = 500;
 pub(crate) const MAX_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const MAX_ACCOUNTS_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PASSWORD_CHARS: usize = 1024;
-pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.5.1 (organizador local de contas)";
+pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.6.0 (organizador local de contas)";
 // Argon2id dos backups novos (v2): 64 MiB, 3 iterações, 1 lane —
 // acima do mínimo OWASP (19 MiB/2). Os parâmetros vão gravados no
 // arquivo; backups v1 (default da crate) continuam abrindo.
@@ -58,6 +58,34 @@ pub struct Account {
     /// Último jogo aberto a partir do perfil desta conta.
     #[serde(default)]
     pub last_place_id: Option<u64>,
+    /// Saúde pública da conta (API oficial, sem login): banida/
+    /// desativada, data de criação e contagens públicas. Só dado
+    /// público do perfil — nada de sessão/cookie.
+    #[serde(default)]
+    pub banned: bool,
+    #[serde(default)]
+    pub created: Option<String>,
+    #[serde(default)]
+    pub friends_count: Option<u64>,
+    #[serde(default)]
+    pub followers_count: Option<u64>,
+    /// Histórico local de jogos abertos pelo perfil desta conta
+    /// NESTE app (contagem + último acesso por PlaceId). É registro
+    /// do uso do próprio usuário no manager — não é presença nem
+    /// rastreamento; o app não sabe o que ele joga fora daqui.
+    #[serde(default)]
+    pub play_history: Vec<PlayHistoryEntry>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct PlayHistoryEntry {
+    pub place_id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub icon_url: Option<String>,
+    pub count: u32,
+    #[serde(default)]
+    pub last_played: Option<String>,
 }
 
 #[derive(Serialize, Clone)]
@@ -66,6 +94,33 @@ pub struct ResolvedAccount {
     pub display_name: Option<String>,
     pub user_id: u64,
     pub avatar_url: Option<String>,
+    pub banned: bool,
+    pub created: Option<String>,
+    pub friends_count: Option<u64>,
+    pub followers_count: Option<u64>,
+}
+
+/// Data de criação vinda da API: ISO curto, sem controle. Qualquer
+/// outra coisa é descartada (input não confiável).
+pub(crate) fn sanitize_created(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.len() > 40 || raw.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    // Só o prefixo de data AAAA-MM-DD interessa pra UI.
+    let date = raw.get(..10)?;
+    let ok = date.chars().enumerate().all(|(i, c)| {
+        if i == 4 || i == 7 {
+            c == '-'
+        } else {
+            c.is_ascii_digit()
+        }
+    });
+    if ok {
+        Some(date.to_string())
+    } else {
+        None
+    }
 }
 
 // ------------------------------------------------------------------
@@ -173,6 +228,13 @@ pub(crate) fn browser_destination(dest: &str, place_id: Option<u64>) -> Result<S
     match dest.trim() {
         "home" => Ok("https://www.roblox.com/home".into()),
         "login" => Ok("https://www.roblox.com/login".into()),
+        // Páginas oficiais da conta, abertas DENTRO do perfil dela:
+        // ele vê avisos/punições/ban logado na página oficial; o
+        // app não lê nem guarda nada disso (sem sessão/cookie,
+        // sem API autenticada de moderação).
+        "status" => Ok("https://www.roblox.com/report-appeals".into()),
+        "settings" => Ok("https://www.roblox.com/my/account".into()),
+        "security" => Ok("https://www.roblox.com/my/account#!/security".into()),
         "game" => match place_id {
             Some(id) if id > 0 => Ok(format!("https://www.roblox.com/games/{id}")),
             _ => Err("jogo inválido pra abrir no perfil".into()),
@@ -255,8 +317,29 @@ pub(crate) fn validate_accounts(accounts: Vec<Account>) -> Result<Vec<Account>, 
         if !valid_username(&a.username) {
             return Err("username inválido na lista de contas".into());
         }
+        if a.group.trim().is_empty() {
+            return Err("conta sem grupo".into());
+        }
         if a.group.chars().any(|c| c.is_control()) {
             return Err("nome de grupo com caracteres inválidos".into());
+        }
+        check_len(&a.created, 40, "created")?;
+        if a.play_history.len() > 50 {
+            return Err("histórico local de jogos grande demais".into());
+        }
+        for h in &a.play_history {
+            if h.place_id == 0 || h.count == 0 || h.count > 100_000 {
+                return Err("histórico local de jogos inválido".into());
+            }
+            if h.name.chars().count() > 120 || h.name.chars().any(|c| c.is_control()) {
+                return Err("nome de jogo do histórico inválido".into());
+            }
+            check_len(&h.last_played, 40, "last_played")?;
+            if let Some(icon) = &h.icon_url {
+                if !valid_avatar_url(icon) {
+                    return Err("ícone do histórico fora do CDN oficial".into());
+                }
+            }
         }
         if a.group.chars().count() > 40 {
             return Err("nome de grupo longo demais (máx. 40)".into());
@@ -319,6 +402,9 @@ pub struct Settings {
     /// Navegador dos perfis por conta: "auto" | "edge" | "chrome".
     #[serde(default = "default_browser")]
     pub browser: String,
+    /// Visão compacta/densa dos cards de conta.
+    #[serde(default)]
+    pub compact: bool,
 }
 fn default_accent() -> String {
     "#e8d5ae".into()
@@ -344,6 +430,7 @@ impl Default for Settings {
             ram_alert_gb: 3.0,
             close_to_tray: true,
             browser: default_browser(),
+            compact: false,
         }
     }
 }
@@ -405,6 +492,12 @@ pub struct GameEntry {
     pub playing: Option<u64>,
 }
 #[derive(Serialize, Clone)]
+pub struct GamePlaying {
+    pub universe_id: u64,
+    pub place_id: u64,
+    pub playing: u64,
+}
+#[derive(Serialize, Clone)]
 pub struct ServerEntry {
     pub id: String,
     pub playing: u32,
@@ -444,6 +537,29 @@ pub(crate) fn validate_games(games: Vec<GameEntry>) -> Result<Vec<GameEntry>, St
         }
     }
     Ok(out)
+}
+
+/// Filtra e ordena servidores públicos (lógica pura, testável):
+/// ping máximo, faixa de jogadores e ordenação por jogadores
+/// (mais vazio primeiro) ou por ping (menor primeiro).
+pub(crate) fn filter_servers(
+    mut servers: Vec<ServerEntry>,
+    max_ping: Option<u32>,
+    min_players: Option<u32>,
+    max_players: Option<u32>,
+    sort_by_ping: bool,
+) -> Vec<ServerEntry> {
+    servers.retain(|s| {
+        max_ping.is_none_or(|m| s.ping <= m)
+            && min_players.is_none_or(|m| s.playing >= m)
+            && max_players.is_none_or(|m| s.playing <= m)
+    });
+    if sort_by_ping {
+        servers.sort_by_key(|s| (s.ping, s.playing));
+    } else {
+        servers.sort_by_key(|s| (s.playing, s.ping));
+    }
+    servers
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -634,10 +750,31 @@ fn derive_key(
     Ok(key)
 }
 
-pub(crate) fn encrypt_backup(password: &str, accounts: Vec<Account>) -> Result<String, String> {
+/// Conteúdo do backup completo (formato v3): contas + estado do
+/// app (settings, grupos, jogos favoritos/recentes, navegador,
+/// última conta). NUNCA inclui perfis de navegador nem sessões —
+/// isso fica no navegador e não sai da máquina pelo backup.
+/// Backups antigos (só contas) importam com `state: None`.
+#[derive(Serialize, Deserialize, Clone)]
+pub struct BackupContents {
+    pub accounts: Vec<Account>,
+    #[serde(default)]
+    pub state: Option<AppState>,
+}
+
+pub(crate) fn encrypt_backup(
+    password: &str,
+    accounts: Vec<Account>,
+    state: Option<AppState>,
+) -> Result<String, String> {
     let accounts = validate_accounts(accounts)?;
+    let state = match state {
+        Some(st) => Some(validate_state(st)?),
+        None => None,
+    };
+    let contents = BackupContents { accounts, state };
     let plaintext = Zeroizing::new(
-        serde_json::to_vec(&accounts).map_err(|_| "não consegui preparar o backup".to_string())?,
+        serde_json::to_vec(&contents).map_err(|_| "não consegui preparar o backup".to_string())?,
     );
 
     let mut salt = [0u8; 16];
@@ -655,7 +792,7 @@ pub(crate) fn encrypt_backup(password: &str, accounts: Vec<Account>) -> Result<S
 
     let file = BackupFile {
         format: "roblox-account-manager-backup".into(),
-        version: 2,
+        version: 3,
         kdf: "argon2id".into(),
         m_cost: Some(ARGON_M_COST),
         t_cost: Some(ARGON_T_COST),
@@ -668,7 +805,7 @@ pub(crate) fn encrypt_backup(password: &str, accounts: Vec<Account>) -> Result<S
         .map_err(|_| "não consegui montar o arquivo de backup".to_string())
 }
 
-pub(crate) fn decrypt_backup(password: &str, content: &str) -> Result<Vec<Account>, String> {
+pub(crate) fn decrypt_backup(password: &str, content: &str) -> Result<BackupContents, String> {
     if content.len() > MAX_BACKUP_BYTES {
         return Err("arquivo de backup grande demais".into());
     }
@@ -678,10 +815,11 @@ pub(crate) fn decrypt_backup(password: &str, content: &str) -> Result<Vec<Accoun
         return Err("formato de backup não reconhecido".into());
     }
     // v1: parâmetros default da crate na época (19 MiB/2/1).
-    // v2: parâmetros gravados no arquivo, validados com tetos.
+    // v2/v3: parâmetros gravados no arquivo, validados com tetos.
+    // v3 muda só o conteúdo: contas + estado (antes, só contas).
     let (m_cost, t_cost, p_cost) = match file.version {
         1 => (19 * 1024, 2, 1),
-        2 => (
+        2 | 3 => (
             file.m_cost.ok_or("backup corrompido (parâmetros)")?,
             file.t_cost.ok_or("backup corrompido (parâmetros)")?,
             file.p_cost.ok_or("backup corrompido (parâmetros)")?,
@@ -712,9 +850,21 @@ pub(crate) fn decrypt_backup(password: &str, content: &str) -> Result<Vec<Accoun
     if plaintext.len() > MAX_BACKUP_BYTES {
         return Err("conteúdo do backup grande demais".into());
     }
+    // v3: objeto {accounts, state}. v1/v2: lista só de contas.
+    if let Ok(contents) = serde_json::from_slice::<BackupContents>(&plaintext) {
+        let accounts = validate_accounts(contents.accounts)?;
+        let state = match contents.state {
+            Some(st) => Some(validate_state(st)?),
+            None => None,
+        };
+        return Ok(BackupContents { accounts, state });
+    }
     let accounts: Vec<Account> = serde_json::from_slice(&plaintext)
         .map_err(|_| "conteúdo do backup inválido".to_string())?;
-    validate_accounts(accounts)
+    Ok(BackupContents {
+        accounts: validate_accounts(accounts)?,
+        state: None,
+    })
 }
 
 #[cfg(test)]
@@ -735,6 +885,11 @@ mod tests {
             avatar_url: Some("https://tr.rbxcdn.com/abc/150/150/Image/Png".into()),
             profile_ready: false,
             last_place_id: None,
+            banned: false,
+            created: None,
+            friends_count: None,
+            followers_count: None,
+            play_history: Vec::new(),
         }
     }
 
@@ -773,18 +928,19 @@ mod tests {
     #[test]
     fn backup_roundtrip_and_wrong_password() {
         let accounts = vec![account("conta_um"), account("conta_dois")];
-        let encrypted = encrypt_backup("senha-de-teste-123", accounts).unwrap();
+        let encrypted = encrypt_backup("senha-de-teste-123", accounts, None).unwrap();
         // O arquivo não vaza os usernames em texto puro.
         assert!(!encrypted.contains("conta_um"));
         let back = decrypt_backup("senha-de-teste-123", &encrypted).unwrap();
-        assert_eq!(back.len(), 2);
-        assert_eq!(back[0].username, "conta_um");
+        assert_eq!(back.accounts.len(), 2);
+        assert_eq!(back.accounts[0].username, "conta_um");
+        assert!(back.state.is_none());
         assert_eq!(
-            back[0].avatar_url.as_deref(),
+            back.accounts[0].avatar_url.as_deref(),
             Some("https://tr.rbxcdn.com/abc/150/150/Image/Png")
         );
         assert!(decrypt_backup("senha-errada-456", &encrypted).is_err());
-        assert!(encrypt_backup("curta", vec![account("conta_um")]).is_err());
+        assert!(encrypt_backup("curta", vec![account("conta_um")], None).is_err());
     }
 
     #[test]
@@ -891,11 +1047,12 @@ mod tests {
             "ciphertext": B64.encode(ciphertext),
         });
         let back = decrypt_backup("senha-de-teste-123", &file.to_string()).unwrap();
-        assert_eq!(back[0].username, "conta_legado");
-        // E o formato novo grava versão 2 com parâmetros.
-        let v2 = encrypt_backup("senha-de-teste-123", vec![account("conta_nova")]).unwrap();
-        assert!(v2.contains("\"version\": 2"));
-        assert!(v2.contains("\"m_cost\""));
+        assert_eq!(back.accounts[0].username, "conta_legado");
+        assert!(back.state.is_none());
+        // E o formato novo grava versão 3 com parâmetros.
+        let v3 = encrypt_backup("senha-de-teste-123", vec![account("conta_nova")], None).unwrap();
+        assert!(v3.contains("\"version\": 3"));
+        assert!(v3.contains("\"m_cost\""));
     }
 
     #[test]
@@ -980,6 +1137,22 @@ mod tests {
         assert!(browser_destination("https://evil.com", None).is_err());
         assert!(browser_destination("../login", None).is_err());
         assert!(validate_open_url(&browser_destination("game", Some(1818)).unwrap()).is_ok());
+        // Páginas oficiais da conta: constantes da whitelist.
+        assert_eq!(
+            browser_destination("status", None).unwrap(),
+            "https://www.roblox.com/report-appeals"
+        );
+        assert_eq!(
+            browser_destination("settings", None).unwrap(),
+            "https://www.roblox.com/my/account"
+        );
+        assert_eq!(
+            browser_destination("security", None).unwrap(),
+            "https://www.roblox.com/my/account#!/security"
+        );
+        for dest in ["status", "settings", "security"] {
+            assert!(validate_open_url(&browser_destination(dest, None).unwrap()).is_ok());
+        }
 
         assert_eq!(validate_browser_choice("Edge").unwrap(), "edge");
         assert_eq!(validate_browser_choice(" auto ").unwrap(), "auto");
@@ -1037,6 +1210,134 @@ mod tests {
         let mut bad = account("conta_um");
         bad.last_place_id = Some(0);
         assert!(validate_accounts(vec![bad]).is_err());
+    }
+
+    #[test]
+    fn backup_v3_includes_state_and_old_still_imports() {
+        let state = AppState {
+            groups: vec!["Principal".into(), "Alt".into()],
+            last_account: Some("conta_um".into()),
+            settings: Settings {
+                browser: "chrome".into(),
+                compact: true,
+                ..Default::default()
+            },
+            games: vec![GameEntry {
+                place_id: 1818,
+                universe_id: Some(13058),
+                name: "Crossroads".into(),
+                icon_url: None,
+                favorite: true,
+                last_played: None,
+                playing: Some(5),
+            }],
+        };
+        let encrypted =
+            encrypt_backup("senha-de-teste-123", vec![account("conta_um")], Some(state)).unwrap();
+        let back = decrypt_backup("senha-de-teste-123", &encrypted).unwrap();
+        let st = back.state.expect("backup v3 traz o estado");
+        assert_eq!(st.groups, vec!["Principal", "Alt"]);
+        assert_eq!(st.settings.browser, "chrome");
+        assert!(st.settings.compact);
+        assert_eq!(st.last_account.as_deref(), Some("conta_um"));
+        assert_eq!(st.games.len(), 1);
+        assert!(st.games[0].favorite);
+        // Estado inválido não entra no backup.
+        let bad = AppState {
+            settings: Settings {
+                browser: "opera".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert!(
+            encrypt_backup("senha-de-teste-123", vec![account("conta_um")], Some(bad)).is_err()
+        );
+    }
+
+    #[test]
+    fn play_history_validated_and_in_backup() {
+        let mut a = account("conta_um");
+        a.play_history = vec![PlayHistoryEntry {
+            place_id: 1818,
+            name: "Crossroads".into(),
+            icon_url: Some("https://tr.rbxcdn.com/i.png".into()),
+            count: 7,
+            last_played: Some("2026-12-16T12:00:00.000Z".into()),
+        }];
+        let encrypted = encrypt_backup("senha-de-teste-123", vec![a], None).unwrap();
+        let back = decrypt_backup("senha-de-teste-123", &encrypted).unwrap();
+        assert_eq!(back.accounts[0].play_history[0].count, 7);
+        assert_eq!(back.accounts[0].play_history[0].place_id, 1818);
+        // Ícone fora do CDN e contagem zerada são rejeitados.
+        let mut bad = account("conta_dois");
+        bad.play_history = vec![PlayHistoryEntry {
+            place_id: 1,
+            name: "x".into(),
+            icon_url: Some("https://evil.com/i.png".into()),
+            count: 1,
+            last_played: None,
+        }];
+        assert!(validate_accounts(vec![bad]).is_err());
+        let mut bad = account("conta_tres");
+        bad.play_history = vec![PlayHistoryEntry {
+            place_id: 1,
+            name: "x".into(),
+            icon_url: None,
+            count: 0,
+            last_played: None,
+        }];
+        assert!(validate_accounts(vec![bad]).is_err());
+        // Conta antiga sem histórico continua parseando.
+        let parsed = parse_accounts(r#"[{"username":"conta_antiga","group":"Alt"}]"#).unwrap();
+        assert!(parsed[0].play_history.is_empty());
+    }
+
+    #[test]
+    fn server_filters_and_sort() {
+        let mk = |id: &str, playing: u32, ping: u32| ServerEntry {
+            id: id.into(),
+            playing,
+            max_players: 20,
+            ping,
+        };
+        let all = vec![
+            mk("a", 10, 50),
+            mk("b", 2, 200),
+            mk("c", 5, 80),
+            mk("d", 0, 30),
+        ];
+        let by_players = filter_servers(all.clone(), None, None, None, false);
+        assert_eq!(
+            by_players.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["d", "b", "c", "a"]
+        );
+        let by_ping = filter_servers(all.clone(), None, None, None, true);
+        assert_eq!(
+            by_ping.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["d", "a", "c", "b"]
+        );
+        let filtered = filter_servers(all, Some(100), Some(1), Some(9), false);
+        assert_eq!(
+            filtered.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["c"]
+        );
+    }
+
+    #[test]
+    fn created_date_sanitized() {
+        assert_eq!(
+            sanitize_created("2006-02-27T21:06:40.3Z").as_deref(),
+            Some("2006-02-27")
+        );
+        assert!(sanitize_created("ontem").is_none());
+        assert!(sanitize_created("2006/02/27T21:06:40Z").is_none());
+        // Só o prefixo de data válido sobrevive; o resto é descartado.
+        assert_eq!(
+            sanitize_created("2006-02-27<script>").as_deref(),
+            Some("2006-02-27")
+        );
+        assert!(sanitize_created(&"x".repeat(100)).is_none());
     }
 
     #[test]

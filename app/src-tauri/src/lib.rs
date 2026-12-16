@@ -1,4 +1,4 @@
-// Backend Rust do gerenciador (v0.5.1).
+// Backend Rust do gerenciador (v0.6.0).
 // Regras permanentes: docs/SEGURANCA-BLUEPRINT.md (fronteira de
 // confiança, zero trust nos inputs, whitelist de URLs, zeroize).
 //
@@ -11,12 +11,12 @@ mod logic;
 
 use logic::{
     account_profile_rel_path, browser_destination, browser_profile_dir, decrypt_backup,
-    encrypt_backup, is_roblox_player, is_wipe_file_name, official_page_url, parse_accounts,
-    parse_place_id, parse_state, parse_vip_link, sanitize_api_text, valid_avatar_url,
-    valid_game_instance_id, valid_link_code, valid_username, validate_accounts,
-    validate_browser_choice, validate_open_url, validate_search_query, validate_state, Account,
-    AppState, GameEntry, ResolvedAccount, ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT,
-    WIPE_FILE_NAMES,
+    encrypt_backup, filter_servers, is_roblox_player, is_wipe_file_name, official_page_url,
+    parse_accounts, parse_place_id, parse_state, parse_vip_link, sanitize_api_text,
+    sanitize_created, valid_avatar_url, valid_game_instance_id, valid_link_code, valid_username,
+    validate_accounts, validate_browser_choice, validate_open_url, validate_search_query,
+    validate_state, Account, AppState, BackupContents, GameEntry, GamePlaying, ResolvedAccount,
+    ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT, WIPE_FILE_NAMES,
 };
 use serde::Serialize;
 use std::io::Write as _;
@@ -243,6 +243,68 @@ fn http_error(e: ureq::Error) -> String {
     }
 }
 
+fn fetch_avatar_url(agent: &ureq::Agent, user_id: u64) -> Option<String> {
+    // user_id é u64 validado — nada de concatenar texto cru na URL.
+    let thumb_url = format!(
+        "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={user_id}&size=150x150&format=Png&isCircular=false"
+    );
+    agent
+        .get(&thumb_url)
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<serde_json::Value>().ok())
+        .and_then(|v| {
+            v.get("data")
+                .and_then(|d| d.get(0))
+                .and_then(|e| e.get("imageUrl"))
+                .and_then(|u| u.as_str())
+                .map(|s| s.to_string())
+        })
+        .filter(|u| valid_avatar_url(u))
+}
+
+fn fetch_count(agent: &ureq::Agent, url: &str) -> Option<u64> {
+    agent
+        .get(url)
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<serde_json::Value>().ok())
+        .and_then(|v| v.get("count").and_then(|c| c.as_u64()))
+}
+
+/// Saúde pública da conta (sem login, só API pública oficial):
+/// banida/desativada, criação, amigos/seguidores públicos.
+/// Melhor esforço: campo que falhar vem None, sem derrubar o resto.
+fn fetch_public_health(
+    agent: &ureq::Agent,
+    user_id: u64,
+) -> (bool, Option<String>, Option<u64>, Option<u64>) {
+    let profile = agent
+        .get(&format!("https://users.roblox.com/v1/users/{user_id}"))
+        .call()
+        .ok()
+        .and_then(|r| r.into_json::<serde_json::Value>().ok());
+    let banned = profile
+        .as_ref()
+        .and_then(|v| v.get("isBanned"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let created = profile
+        .as_ref()
+        .and_then(|v| v.get("created"))
+        .and_then(|v| v.as_str())
+        .and_then(sanitize_created);
+    let friends = fetch_count(
+        agent,
+        &format!("https://friends.roblox.com/v1/users/{user_id}/friends/count"),
+    );
+    let followers = fetch_count(
+        agent,
+        &format!("https://friends.roblox.com/v1/users/{user_id}/followers/count"),
+    );
+    (banned, created, friends, followers)
+}
+
 fn resolve_account_blocking(username: String) -> Result<ResolvedAccount, String> {
     let username = username.trim().to_string();
     if !valid_username(&username) {
@@ -312,37 +374,100 @@ fn resolve_account_blocking(username: String) -> Result<ResolvedAccount, String>
         })
         .filter(|s| !s.is_empty());
 
-    // 2) avatar headshot público (a skin da conta). user_id é u64
-    // validado acima — nada de concatenar texto cru na URL.
-    let thumb_url = format!(
-        "https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={user_id}&size=150x150&format=Png&isCircular=false"
-    );
-    let avatar_url = agent
-        .get(&thumb_url)
-        .call()
-        .ok()
-        .and_then(|r| r.into_json::<serde_json::Value>().ok())
-        .and_then(|v| {
-            v.get("data")
-                .and_then(|d| d.get(0))
-                .and_then(|e| e.get("imageUrl"))
-                .and_then(|u| u.as_str())
-                .map(|s| s.to_string())
-        })
-        .filter(|u| valid_avatar_url(u));
+    // 2) avatar headshot público (a skin da conta) + saúde pública.
+    let avatar_url = fetch_avatar_url(&agent, user_id);
+    let (banned, created, friends_count, followers_count) = fetch_public_health(&agent, user_id);
 
     let resolved = ResolvedAccount {
         username: resolved_name,
         display_name,
         user_id,
         avatar_url,
+        banned,
+        created,
+        friends_count,
+        followers_count,
     };
     if let Ok(mut cache) = RESOLVE_CACHE.lock() {
-        cache
-            .get_or_insert_with(Default::default)
-            .insert(cache_key, (Instant::now(), resolved.clone()));
+        let map = cache.get_or_insert_with(Default::default);
+        // Teto simples: cache não cresce sem limite numa sessão longa.
+        if map.len() > 1000 {
+            map.clear();
+        }
+        map.insert(cache_key, (Instant::now(), resolved.clone()));
     }
     Ok(resolved)
+}
+
+/// Atualiza a conta pelo user_id salvo (não pelo username): é assim
+/// que username/display name mudados são detectados — o ID é o
+/// mesmo, o nome atual vem da API pública. Também traz banida/
+/// desativada, criação e contagens públicas. Sem login, sem sessão.
+#[tauri::command]
+async fn account_health(user_id: u64) -> Result<ResolvedAccount, String> {
+    tauri::async_runtime::spawn_blocking(move || account_health_blocking(user_id))
+        .await
+        .map_err(|_| "tarefa interrompida".to_string())?
+}
+
+fn account_health_blocking(user_id: u64) -> Result<ResolvedAccount, String> {
+    if user_id == 0 {
+        return Err("user id inválido".into());
+    }
+    // Mesmo cooldown global das consultas de conta (anti-429).
+    if let Ok(mut last) = LAST_RESOLVE.lock() {
+        if let Some(at) = *last {
+            let elapsed = at.elapsed();
+            if elapsed < RESOLVE_COOLDOWN {
+                std::thread::sleep(RESOLVE_COOLDOWN - elapsed);
+            }
+        }
+        *last = Some(Instant::now());
+    }
+    let agent = http_agent();
+    let profile: serde_json::Value = agent
+        .get(&format!("https://users.roblox.com/v1/users/{user_id}"))
+        .call()
+        .map_err(http_error)?
+        .into_json()
+        .map_err(|_| "resposta inesperada do Roblox".to_string())?;
+    let username = profile
+        .get("name")
+        .and_then(|v| v.as_str())
+        .filter(|n| valid_username(n))
+        .ok_or("resposta do Roblox sem username válido")?
+        .to_string();
+    let display_name = profile
+        .get("displayName")
+        .and_then(|v| v.as_str())
+        .map(|s| sanitize_api_text(s, 60))
+        .filter(|s| !s.is_empty());
+    let banned = profile
+        .get("isBanned")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let created = profile
+        .get("created")
+        .and_then(|v| v.as_str())
+        .and_then(sanitize_created);
+    let friends_count = fetch_count(
+        &agent,
+        &format!("https://friends.roblox.com/v1/users/{user_id}/friends/count"),
+    );
+    let followers_count = fetch_count(
+        &agent,
+        &format!("https://friends.roblox.com/v1/users/{user_id}/followers/count"),
+    );
+    Ok(ResolvedAccount {
+        username,
+        display_name,
+        user_id,
+        avatar_url: fetch_avatar_url(&agent, user_id),
+        banned,
+        created,
+        friends_count,
+        followers_count,
+    })
 }
 
 // ------------------------------------------------------------------
@@ -624,6 +749,19 @@ fn account_profile_status(
     username: String,
     browser: Option<String>,
 ) -> Result<bool, String> {
+    for path in profile_paths(&app, &username, browser)? {
+        if path.join(".manager-profile").is_file() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn profile_paths(
+    app: &tauri::AppHandle,
+    username: &str,
+    browser: Option<String>,
+) -> Result<Vec<PathBuf>, String> {
     let _ = browser_profile_dir(username.trim())?;
     let choice = validate_browser_choice(browser.as_deref().unwrap_or("auto"))?;
     let base = app
@@ -635,16 +773,135 @@ fn account_profile_status(
         "chrome" => &["chrome"],
         _ => &["edge", "chrome"],
     };
+    let mut out = Vec::new();
     for kind in kinds {
         let mut path = base.clone();
         for part in account_profile_rel_path(kind, username.trim())? {
             path.push(part);
         }
-        if path.join(".manager-profile").is_file() {
-            return Ok(true);
+        out.push(path);
+    }
+    Ok(out)
+}
+
+/// Tamanho em disco do perfil da conta: só metadados (tamanhos de
+/// arquivo), sem ler conteúdo — muito menos cookie/sessão. Não
+/// segue symlink e tem teto de entradas visitadas.
+fn dir_size_capped(root: &std::path::Path) -> u64 {
+    let mut total: u64 = 0;
+    let mut visited: usize = 0;
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            visited += 1;
+            if visited > 300_000 {
+                return total;
+            }
+            let Ok(meta) = std::fs::symlink_metadata(entry.path()) else {
+                continue;
+            };
+            if meta.file_type().is_dir() {
+                stack.push(entry.path());
+            } else if meta.file_type().is_file() {
+                total = total.saturating_add(meta.len());
+            }
+            // symlink: não segue, não conta.
         }
     }
-    Ok(false)
+    total
+}
+
+#[derive(Serialize)]
+pub struct ProfileInfo {
+    pub exists: bool,
+    pub size_bytes: u64,
+}
+
+#[tauri::command]
+async fn account_profile_info(
+    app: tauri::AppHandle,
+    username: String,
+    browser: Option<String>,
+) -> Result<ProfileInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = profile_paths(&app, &username, browser)?;
+        let mut exists = false;
+        let mut size: u64 = 0;
+        for path in &paths {
+            if let Ok(meta) = std::fs::symlink_metadata(path) {
+                if meta.file_type().is_dir() {
+                    exists = true;
+                    size = size.saturating_add(dir_size_capped(path));
+                }
+            }
+        }
+        Ok(ProfileInfo {
+            exists,
+            size_bytes: size,
+        })
+    })
+    .await
+    .map_err(|_| "tarefa interrompida".to_string())?
+}
+
+/// Limpa o perfil DESTA conta (apaga a pasta dela no navegador
+/// escolhido; no automático, nos dois). A sessão guardada pelo
+/// navegador nela vai junto — próxima abertura pede login de novo.
+/// Proteções: caminho montado só de constantes + username validado,
+/// cada componente conferido sem seguir symlink, e só remove
+/// diretório real dentro de account-browser-profiles/.
+#[tauri::command]
+async fn clear_account_profile(
+    app: tauri::AppHandle,
+    username: String,
+    browser: Option<String>,
+) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths = profile_paths(&app, &username, browser)?;
+        let base = app
+            .path()
+            .app_data_dir()
+            .map_err(|_| "sem pasta de dados do app".to_string())?;
+        let mut removed = 0usize;
+        for path in &paths {
+            // Cada componente abaixo da pasta de dados precisa ser
+            // diretório real — symlink em qualquer nível aborta.
+            let mut cur = base.clone();
+            let mut safe = true;
+            if let Ok(rel) = path.strip_prefix(&base) {
+                for comp in rel.components() {
+                    cur.push(comp.as_os_str());
+                    match std::fs::symlink_metadata(&cur) {
+                        Ok(meta) if meta.file_type().is_dir() => {}
+                        Ok(_) => {
+                            safe = false;
+                            break;
+                        }
+                        Err(_) => {
+                            safe = false;
+                            break;
+                        }
+                    }
+                }
+            } else {
+                safe = false;
+            }
+            if !safe {
+                continue;
+            }
+            std::fs::remove_dir_all(path).map_err(|_| {
+                "não consegui apagar o perfil (fecha o navegador dessa conta e tenta de novo)"
+                    .to_string()
+            })?;
+            removed += 1;
+        }
+        Ok(removed)
+    })
+    .await
+    .map_err(|_| "tarefa interrompida".to_string())?
 }
 
 /// Atalho externo (ex.: configurações oficiais): whitelist manda.
@@ -846,9 +1103,141 @@ async fn list_servers(place_id: String) -> Result<Vec<ServerEntry>, String> {
                 });
             }
         }
-        servers.sort_by_key(|s| s.playing);
-        servers.truncate(30);
+        // Devolve até 100; filtro/ordenação fina é da UI (lógica
+        // pura em logic::filter_servers, testada).
+        let mut servers = filter_servers(servers, None, None, None, false);
+        servers.truncate(100);
         Ok(servers)
+    })
+    .await
+    .map_err(|_| "tarefa interrompida".to_string())?
+}
+
+/// Jogadores online dos jogos salvos, em lote (favoritos/recentes):
+/// uma chamada por bloco de até 50 universes, hosts fixos, cooldown
+/// e 429 tratado. IDs são u64 validados e deduplicados aqui.
+#[tauri::command]
+async fn refresh_games_playing(universe_ids: Vec<u64>) -> Result<Vec<GamePlaying>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if universe_ids.len() > 100 {
+            return Err("jogos demais pra atualizar de uma vez".into());
+        }
+        let mut ids: Vec<u64> = universe_ids.into_iter().filter(|id| *id > 0).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let agent = http_agent();
+        let mut out = Vec::new();
+        for chunk in ids.chunks(50) {
+            let csv = chunk
+                .iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let v = get_json(
+                &agent,
+                &format!("https://games.roblox.com/v1/games?universeIds={csv}"),
+            )?;
+            if let Some(data) = v.get("data").and_then(|x| x.as_array()) {
+                for e in data {
+                    if let (Some(universe), Some(place)) = (
+                        e.get("id").and_then(|x| x.as_u64()),
+                        e.get("rootPlaceId").and_then(|x| x.as_u64()),
+                    ) {
+                        if place > 0 {
+                            out.push(GamePlaying {
+                                universe_id: universe,
+                                place_id: place,
+                                playing: e.get("playing").and_then(|x| x.as_u64()).unwrap_or(0),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|_| "tarefa interrompida".to_string())?
+}
+
+#[derive(Serialize)]
+pub struct FavoriteGames {
+    /// false = privacidade da conta bloqueou / exige login.
+    /// A UI mostra "favoritos públicos indisponíveis nesta conta"
+    /// sem erro feio — e sem tentar contornar com cookie/sessão.
+    pub available: bool,
+    pub games: Vec<GameEntry>,
+}
+
+/// Jogos favoritos PÚBLICOS da conta (API oficial, sem login).
+/// Só dado público: se a privacidade bloquear, available=false.
+#[tauri::command]
+async fn account_favorite_games(user_id: u64) -> Result<FavoriteGames, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if user_id == 0 {
+            return Err("user id inválido".into());
+        }
+        let agent = http_agent();
+        game_cooldown();
+        let resp = agent
+            .get(&format!(
+                "https://games.roblox.com/v2/users/{user_id}/favorite/games?sortOrder=Desc&limit=25"
+            ))
+            .call();
+        let v: serde_json::Value = match resp {
+            Ok(r) => r
+                .into_json()
+                .map_err(|_| "resposta inesperada do Roblox".to_string())?,
+            Err(ureq::Error::Status(401, _)) | Err(ureq::Error::Status(403, _)) => {
+                return Ok(FavoriteGames {
+                    available: false,
+                    games: Vec::new(),
+                });
+            }
+            Err(e) => return Err(http_error(e)),
+        };
+        let mut games: Vec<GameEntry> = Vec::new();
+        if let Some(data) = v.get("data").and_then(|x| x.as_array()) {
+            for e in data {
+                let (Some(universe), Some(place)) = (
+                    e.get("id").and_then(|x| x.as_u64()),
+                    e.get("rootPlace")
+                        .and_then(|r| r.get("id"))
+                        .and_then(|x| x.as_u64()),
+                ) else {
+                    continue;
+                };
+                if place == 0 || universe == 0 {
+                    continue;
+                }
+                games.push(GameEntry {
+                    place_id: place,
+                    universe_id: Some(universe),
+                    name: sanitize_api_text(
+                        e.get("name").and_then(|x| x.as_str()).unwrap_or("Jogo"),
+                        120,
+                    ),
+                    icon_url: None,
+                    favorite: true,
+                    last_played: None,
+                    playing: e.get("playerCount").and_then(|x| x.as_u64()),
+                });
+                if games.len() >= 25 {
+                    break;
+                }
+            }
+        }
+        let ids: Vec<u64> = games.iter().filter_map(|g| g.universe_id).collect();
+        let icons = game_icons(&agent, &ids);
+        for g in &mut games {
+            if let Some(u) = g.universe_id {
+                g.icon_url = icons.get(&u).cloned();
+            }
+        }
+        Ok(FavoriteGames {
+            available: true,
+            games,
+        })
     })
     .await
     .map_err(|_| "tarefa interrompida".to_string())?
@@ -859,18 +1248,25 @@ async fn list_servers(place_id: String) -> Result<Vec<ServerEntry>, String> {
 // A senha é só do backup, escolhida pelo usuário e nunca salva.
 // ------------------------------------------------------------------
 
+/// Backup completo: contas + estado (settings/grupos/jogos/
+/// navegador/última conta, incluindo o histórico local por conta).
+/// Nunca inclui perfis de navegador nem sessões.
 #[tauri::command]
-async fn export_backup(password: String, accounts: Vec<Account>) -> Result<String, String> {
+async fn export_backup(
+    password: String,
+    accounts: Vec<Account>,
+    state: Option<AppState>,
+) -> Result<String, String> {
     // A senha atravessa o IPC como String comum (limite do Tauri);
     // daqui em diante ela só vive em buffer zeroizado.
     let password = Zeroizing::new(password);
-    tauri::async_runtime::spawn_blocking(move || encrypt_backup(&password, accounts))
+    tauri::async_runtime::spawn_blocking(move || encrypt_backup(&password, accounts, state))
         .await
         .map_err(|_| "tarefa de backup interrompida".to_string())?
 }
 
 #[tauri::command]
-async fn import_backup(password: String, content: String) -> Result<Vec<Account>, String> {
+async fn import_backup(password: String, content: String) -> Result<BackupContents, String> {
     let password = Zeroizing::new(password);
     tauri::async_runtime::spawn_blocking(move || decrypt_backup(&password, &content))
         .await
@@ -944,17 +1340,22 @@ pub fn run() {
             save_state,
             wipe_local_data,
             resolve_account,
+            account_health,
             roblox_process_stats,
             close_roblox,
             open_roblox,
             open_official_page,
             open_account_browser,
             account_profile_status,
+            account_profile_info,
+            clear_account_profile,
             join_game,
             join_vip_link,
             open_link,
             search_games,
             list_servers,
+            refresh_games_playing,
+            account_favorite_games,
             export_backup,
             import_backup
         ])

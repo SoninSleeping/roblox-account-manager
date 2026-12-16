@@ -203,3 +203,25 @@ conta via `--user-data-dir` em `account-browser-profiles/` na
 pasta de dados do app, wipe removendo perfis/sessões, docs de
 privacidade/segurança/blueprint precisos. Workflow do zip era
 idêntico ao nosso (sem NSIS); dependências e CSP iguais.
+
+## v0.6.0 (2026-12-16)
+
+Leva de melhorias: backup completo (contas + estado + histórico
+local, formato v3 com compatibilidade v1/v2; perfis/sessões nunca
+entram), saúde pública da conta pelo user_id (username/display
+name mudados, banida/desativada, criação, amigos/seguidores),
+botões por conta pras páginas oficiais de status
+(`/report-appeals`), configurações e segurança dentro do perfil
+dela (app não lê nem guarda moderação — sem sessão/cookie, sem API
+autenticada), mais jogado/recentes por conta em duas fontes
+rotuladas (histórico local deste app + favoritos públicos via API,
+indisponível sem contorno quando a privacidade bloqueia), Games
+com jogadores em lote, filtros/ordenação de servidores e copiar
+link, tamanho e limpeza do perfil por conta, visão compacta,
+arrastar pra reordenar, atalhos (`?`) e Ctrl+K com jogos
+favoritos. Caçada de falhas: save de estado não reverte edição
+mais nova, ordenação recente por timestamp, cache de resolve com
+teto, colisão de username renomeado não apaga outra conta, grupo
+vazio rejeitado no Rust. Limites mantidos: sem senha/cookie/sessão,
+sem multi-instância, sem login automático, sem cap de RAM, sem
+presença/rastreamento.

@@ -148,3 +148,37 @@ button:disabled{opacity:.55;cursor:wait}
 .card .tag{margin:0 3px 8px}
 .profile-mark{font-size:12px;color:var(--muted)}
 #playGameList .opt,#accountPickList .opt{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--card)}
+
+/* --- v0.6.0: saúde, histórico local, perfis, compacto --- */
+.tag.banned{color:var(--red);border-color:rgba(224,138,122,.55);font-weight:700}
+.card .detail{color:var(--muted);font-size:11.5px;margin:0 0 6px}
+.card .history-most{color:var(--accent);font-size:12px;margin:2px 0 6px}
+.history-row{display:flex;align-items:center;gap:6px;justify-content:center;margin-bottom:10px;flex-wrap:wrap}
+.history-label{color:var(--muted);font-size:11px}
+.history-game{all:unset;cursor:pointer;width:38px;height:38px;border-radius:10px;background:var(--card2);display:grid;place-items:center;font-size:18px;overflow:hidden}
+.history-game img{width:38px;height:38px;object-fit:cover;display:block}
+.history-game:hover{outline:2px solid var(--accent)}
+.card .profile-size{color:var(--muted);font-size:11.5px;margin:0 0 8px}
+.card[draggable="true"]{cursor:grab}
+.card.dragging{opacity:.45}
+.card.drag-over{outline:2px dashed var(--accent);outline-offset:-6px}
+.server-filters{display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:12px 18px;margin-bottom:10px}
+.server-filters label{margin:0;font-size:12.5px;color:var(--muted);display:flex;gap:6px;align-items:center}
+.server-filters input{width:92px;background:#100e0b;border:1px solid var(--line);border-radius:9px;padding:8px;color:var(--text);outline:none}
+.server-filters select{padding:8px}
+#searchGames{margin-top:18px}
+#searchGames .panel{border-color:var(--accent)}
+#favoritesList .opt{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:var(--card)}
+.shortcuts-btn{background:rgba(255,255,255,.06);color:var(--muted);font-weight:600;margin-bottom:8px}
+/* Visão compacta/densa */
+body.compact .grid{grid-template-columns:repeat(auto-fill,minmax(178px,1fr));gap:10px;margin-top:16px}
+body.compact .card{padding:14px 10px 10px}
+body.compact .avatar,body.compact .avatar img{width:48px;height:48px}
+body.compact .avatar{font-size:19px;margin-bottom:7px}
+body.compact .card h3{font-size:14px}
+body.compact .card p{margin:2px 0 6px}
+body.compact .card .notes,body.compact .profile-mark{display:none}
+body.compact .icon{min-height:34px;padding:6px 4px;font-size:12px}
+body.compact .launch{padding:9px}
+body.compact .history-game,body.compact .history-game img{width:30px;height:30px}
+body.compact .add{min-height:180px}

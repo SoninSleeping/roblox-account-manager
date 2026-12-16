@@ -1,4 +1,4 @@
-// Frontend do organizador (v0.5.1).
+// Frontend do organizador (v0.6.0).
 // Blueprint de segurança: renderização só com createElement/
 // textContent/setAttribute — nenhuma inserção de HTML com dados dinâmicos.
 // No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
@@ -16,9 +16,11 @@ let accounts = isTauri
       { name: "alt_de_teste", id: "000000002", group: "Alt", running: false, papel: "AFK · celular", lastUsed: daysAgo(3) },
       { name: "storage_itens", id: "000000003", group: "Storage", running: false, papel: "Storage", lastUsed: daysAgo(24) },
     ];
-let settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto" };
+let settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto", compact: false };
 let lastAccount = null; // username da última conta aberta pelo perfil
 let profileDirs = {}; // username -> pasta do perfil existe? (só existência, via Rust)
+let profileInfo = {}; // username -> {exists, sizeBytes} (só metadados, via Rust)
+const favoritesCache = {}; // username -> {available, games} (API pública, sessão atual)
 let groups = [...DEFAULT_GROUPS];
 let games = []; // {placeId, universeId, name, iconUrl, favorite, lastPlayed, playing}
 let searchResults = [];
@@ -47,6 +49,40 @@ function lastUsedDays(a) {
   const d = Math.floor((Date.now() - new Date(a.lastUsed).getTime()) / 86400000);
   return Number.isFinite(d) ? Math.max(0, d) : null;
 }
+function fmtBytes(n) {
+  if (n == null) return "";
+  if (n < 1024) return n + " B";
+  if (n < 1024 ** 2) return (n / 1024).toFixed(0) + " KB";
+  if (n < 1024 ** 3) return (n / 1024 ** 2).toFixed(1).replace(".", ",") + " MB";
+  return (n / 1024 ** 3).toFixed(2).replace(".", ",") + " GB";
+}
+function fmtCount(n) {
+  if (n == null) return null;
+  return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(".", ",") + " mil" : String(n);
+}
+function fmtCreated(iso) {
+  if (!iso) return null;
+  const [y, m, d] = iso.split("-");
+  return d && m && y ? `desde ${d}/${m}/${y}` : null;
+}
+async function copyText(text, okMsg) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(okMsg);
+    return true;
+  } catch { /* caminho antigo abaixo */ }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  toast(ok ? okMsg : "Não consegui copiar: " + text, !ok);
+  return ok;
+}
 function fmtPlayers(n) {
   if (n == null) return "";
   return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(".", ",") + " mil jogando"
@@ -64,6 +100,13 @@ function toBackend(a) {
     notes: a.notes ?? null, role: a.papel ?? null, device: a.device ?? null,
     avatar_url: a.avatarUrl ?? null, profile_ready: !!a.profileReady,
     last_place_id: a.lastPlaceId ?? null,
+    banned: !!a.banned, created: a.created ?? null,
+    friends_count: a.friendsCount ?? null,
+    followers_count: a.followersCount ?? null,
+    play_history: (a.playHistory || []).map((h) => ({
+      place_id: h.placeId, name: h.name, icon_url: h.iconUrl ?? null,
+      count: h.count, last_played: h.lastPlayed ?? null,
+    })),
   };
 }
 function fromBackend(a) {
@@ -74,6 +117,13 @@ function fromBackend(a) {
     lastUsed: a.last_used ?? null, notes: a.notes ?? null,
     papel: a.role ?? "", device: a.device ?? null, running: false,
     profileReady: !!a.profile_ready, lastPlaceId: a.last_place_id ?? null,
+    banned: !!a.banned, created: a.created ?? null,
+    friendsCount: a.friends_count ?? null,
+    followersCount: a.followers_count ?? null,
+    playHistory: (a.play_history || []).map((h) => ({
+      placeId: h.place_id, name: h.name, iconUrl: h.icon_url ?? null,
+      count: h.count, lastPlayed: h.last_played ?? null,
+    })),
   };
 }
 function stateToBackend() {
@@ -82,6 +132,7 @@ function stateToBackend() {
       accent: settings.accent, show_stats: settings.showStats,
       poll_secs: settings.pollSecs, ram_alert_gb: settings.ramAlertGb,
       close_to_tray: settings.closeToTray, browser: settings.browser,
+      compact: !!settings.compact,
     },
     last_account: lastAccount,
     groups,
@@ -99,6 +150,7 @@ function stateFromBackend(st) {
     pollSecs: s.poll_secs || 2, ramAlertGb: s.ram_alert_gb || 3,
     closeToTray: s.close_to_tray !== false,
     browser: ["edge", "chrome"].includes(s.browser) ? s.browser : "auto",
+    compact: !!s.compact,
   };
   lastAccount = st.last_account ?? null;
   groups = st.groups?.length ? st.groups : [...DEFAULT_GROUPS];
@@ -120,13 +172,17 @@ async function persist() {
   }
 }
 let stateTimer = null;
+let stateVersion = 0;
 function persistState() {
+  const version = ++stateVersion;
   clearTimeout(stateTimer);
   stateTimer = setTimeout(async () => {
     if (isTauri) {
       try {
         const saved = await invoke("save_state", { state: stateToBackend() });
-        stateFromBackend(saved);
+        // Só reaplica o retorno se nada mudou no meio do caminho —
+        // senão uma edição nova seria revertida pelo save antigo.
+        if (version === stateVersion) stateFromBackend(saved);
       } catch (e) { toast("Não consegui salvar as preferências: " + errText(e), true); }
     } else {
       try { localStorage.setItem("organizador-estado", JSON.stringify(stateToBackend())); } catch {}
@@ -188,7 +244,9 @@ function render(animate = false) {
   const sort = document.getElementById("sortBy").value;
   if (sort === "name") list = [...list].sort((x, y) => x.name.localeCompare(y.name));
   if (sort === "recent")
-    list = [...list].sort((x, y) => (lastUsedDays(x) ?? 999) - (lastUsedDays(y) ?? 999));
+    list = [...list].sort((x, y) =>
+      (new Date(y.lastUsed || 0).getTime() || 0) - (new Date(x.lastUsed || 0).getTime() || 0));
+  renderSearchGames(q);
   document.getElementById("count").textContent =
     accounts.length + " contas salvas" + (isTauri ? "" : " (fictícias, só protótipo)");
   const cards = list.map((a, i) => {
@@ -221,6 +279,16 @@ function render(animate = false) {
       ? "Tu marcou que já logou neste perfil. A sessão fica no navegador; se o Roblox pedir login de novo, usa Autenticar."
       : "O app não lê a sessão do navegador. Loga na página oficial dentro do perfil e marca “já loguei”.";
     card.appendChild(profileTag);
+    if (a.banned) {
+      const warn = el("span", "tag banned", "⚠ banida/desativada (API pública)");
+      warn.title = "A API pública marca esta conta como banida/desativada. Detalhes e apelação: botão Status da conta, na página oficial dentro do perfil dela.";
+      card.appendChild(warn);
+    }
+    const detail = [fmtCreated(a.created),
+      a.friendsCount != null ? fmtCount(a.friendsCount) + " amigos" : null,
+      a.followersCount != null ? fmtCount(a.followersCount) + " seguidores" : null,
+    ].filter(Boolean).join(" · ");
+    if (detail) card.appendChild(el("p", "detail", detail));
     card.appendChild(el("p", null, a.papel || ""));
     if (a.notes) card.appendChild(el("p", "notes", a.notes));
     card.appendChild(el("p", null, lastTxt));
@@ -260,14 +328,138 @@ function render(animate = false) {
       a.profileReady ? "✓ Já loguei neste perfil (desmarcar)" : "Marcar: já loguei neste perfil",
       "profile-mark", a.name,
       "Marcação tua de que o login já foi feito no perfil de " + a.name));
+    // Histórico local (só o que foi aberto pelo perfil dela NESTE
+    // app) — rótulo honesto, sem fingir que é o histórico do Roblox.
+    const history = [...(a.playHistory || [])];
+    if (history.length) {
+      const most = [...history].sort((x, y) => y.count - x.count)[0];
+      card.appendChild(el("p", "history-most",
+        "🏆 Mais jogado neste app: " + most.name + " (" + most.count + "×)"));
+      const recents = [...history]
+        .sort((x, y) => (y.lastPlayed || "").localeCompare(x.lastPlayed || ""))
+        .slice(0, 4);
+      const hrow = el("div", "history-row");
+      hrow.appendChild(el("span", "history-label", "Recentes neste app:"));
+      for (const h of recents) {
+        const btn = actionButton("history-game", null, "history-open", String(h.placeId),
+          h.name + " · " + h.count + "× neste app — abrir no perfil de " + a.name);
+        btn.dataset.account = a.name;
+        if (validAvatar(h.iconUrl)) {
+          const img = document.createElement("img");
+          img.loading = "lazy";
+          img.setAttribute("src", h.iconUrl);
+          img.setAttribute("alt", h.name);
+          img.addEventListener("error", () => { img.remove(); btn.textContent = "🎮"; });
+          btn.appendChild(img);
+        } else btn.textContent = "🎮";
+        hrow.appendChild(btn);
+      }
+      card.appendChild(hrow);
+    }
+    const info = profileInfo[a.name];
+    if (info?.exists) {
+      card.appendChild(el("p", "profile-size",
+        "Perfil no disco: " + fmtBytes(info.sizeBytes)));
+    }
+    const row3 = el("div", "row");
+    row3.append(
+      actionButton("icon", "⭐ Favoritos públicos", "fav-public", a.name,
+        "Jogos favoritos públicos de " + a.name + " (API pública, sem login)"),
+      actionButton("icon", "🧹 Limpar perfil", "clear-profile", a.name,
+        "Apagar a pasta do perfil de " + a.name + " (a sessão dela vai junto)")
+    );
+    card.appendChild(row3);
+    const row4 = el("div", "row");
+    row4.append(
+      actionButton("icon", "🛡 Status da conta", "acct-status", a.name,
+        "Abrir Violations & Appeals oficial no perfil de " + a.name + " — avisos/punições aparecem lá, logado; o app não lê nada disso"),
+      actionButton("icon", "⚙ Configurações", "acct-settings", a.name,
+        "Abrir as configurações oficiais no perfil de " + a.name),
+      actionButton("icon", "🔒 Segurança", "acct-security", a.name,
+        "Abrir a aba de segurança oficial no perfil de " + a.name)
+    );
+    card.appendChild(row4);
     card.appendChild(actionButton("launch", "▶ Jogar nesta conta", "launch", a.name,
       "Escolher o jogo e abrir no perfil de " + a.name + "; o Play lá abre o Player nesta conta"));
+    // Arrastar pra reordenar (ordem manual, dentro do grupo).
+    if (sort === "manual") {
+      card.draggable = true;
+      card.dataset.dragName = a.name;
+      card.title = "Arrasta pra reordenar dentro do grupo";
+    }
     return card;
   });
   const add = actionButton("add", null, "add", "", "Adicionar conta");
   add.append(el("b", null, "＋"), document.createTextNode("Add account"));
   grid.replaceChildren(...cards, add);
 }
+function renderSearchGames(q) {
+  const box = document.getElementById("searchGames");
+  if (!box) return;
+  const matches = q
+    ? games.filter((g) => g.favorite && g.name.toLowerCase().includes(q)).slice(0, 6)
+    : [];
+  box.classList.toggle("hidden", !matches.length);
+  if (!matches.length) { box.replaceChildren(); return; }
+  const panel = el("div", "panel");
+  panel.appendChild(el("div", "opt empty", "⭐ Jogos favoritos que casam com a busca:"));
+  for (const g of matches) {
+    const row = el("div", "opt");
+    const txt = el("div", "txt");
+    txt.append(el("b", null, g.name),
+      el("small", null, [fmtPlayers(g.playing), "PlaceId " + g.placeId].filter(Boolean).join(" · ")));
+    row.append(gameIcon(g), txt,
+      actionButton("icon game-enter", "👤 No perfil…", "game-profile", String(g.placeId),
+        "Abrir " + g.name + " no perfil de uma conta escolhida"),
+      actionButton("icon game-enter play", "▶ Entrar", "game-play", String(g.placeId),
+        "Entrar em " + g.name + " com a conta logada no Player (roblox://)"));
+    panel.appendChild(row);
+  }
+  box.replaceChildren(panel);
+}
+// Arrastar pra reordenar dentro do grupo (ordem manual persiste
+// na ordem do array de contas).
+let dragName = null;
+grid.addEventListener("dragstart", (ev) => {
+  const card = ev.target.closest("[data-drag-name]");
+  if (!card) return;
+  dragName = card.dataset.dragName;
+  card.classList.add("dragging");
+  ev.dataTransfer.effectAllowed = "move";
+  try { ev.dataTransfer.setData("text/plain", dragName); } catch {}
+});
+grid.addEventListener("dragover", (ev) => {
+  const card = ev.target.closest("[data-drag-name]");
+  if (!card || !dragName || card.dataset.dragName === dragName) return;
+  ev.preventDefault();
+  ev.dataTransfer.dropEffect = "move";
+  for (const c of grid.querySelectorAll(".drag-over")) c.classList.remove("drag-over");
+  card.classList.add("drag-over");
+});
+grid.addEventListener("drop", async (ev) => {
+  const card = ev.target.closest("[data-drag-name]");
+  if (!card || !dragName) return;
+  ev.preventDefault();
+  const from = accounts.find((a) => a.name === dragName);
+  const to = accounts.find((a) => a.name === card.dataset.dragName);
+  dragName = null;
+  if (!from || !to || from === to) { render(); return; }
+  if (from.group !== to.group) {
+    toast("Reordenar é dentro do mesmo grupo — pra trocar de grupo usa Editar", true);
+    render();
+    return;
+  }
+  accounts = accounts.filter((a) => a !== from);
+  accounts.splice(accounts.indexOf(to), 0, from);
+  await persist();
+  render();
+  toast("Ordem salva");
+});
+grid.addEventListener("dragend", () => {
+  dragName = null;
+  for (const c of grid.querySelectorAll(".dragging,.drag-over"))
+    c.classList.remove("dragging", "drag-over");
+});
 function fillGroupSelects() {
   const filter = document.getElementById("groupFilter");
   const current = filter.value;
@@ -337,7 +529,9 @@ function gameRow(g, kind) {
     String(g.placeId), "Entrar em " + g.name + " com a conta logada no Player (roblox://)");
   const profileBtn = actionButton("icon game-enter", "👤 No perfil…", "game-profile",
     String(g.placeId), "Abrir " + g.name + " no perfil de uma conta escolhida");
-  row.append(gameIcon(g), txt, favBtn, srvBtn, profileBtn, playBtn);
+  const copyBtn = actionButton("icon game-enter", "⧉ Link", "game-copy",
+    String(g.placeId), "Copiar o link oficial de " + g.name);
+  row.append(gameIcon(g), txt, favBtn, srvBtn, copyBtn, profileBtn, playBtn);
   return row;
 }
 function renderGames() {
@@ -354,18 +548,41 @@ function renderGames() {
       : [el("div", "opt empty", "Busca por nome ou PlaceId pra ver resultados reais.")]));
   document.getElementById("serverTitle").textContent =
     serverGame ? "Servidores públicos — " + serverGame.name : "Servidores públicos";
+  const num = (id) => {
+    const v = document.getElementById(id)?.value;
+    const n = v === "" || v == null ? null : Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  const maxPing = num("serverMaxPing");
+  const minPlayers = num("serverMinPlayers");
+  const maxPlayers = num("serverMaxPlayers");
+  const byPing = document.getElementById("serverSort")?.value === "ping";
+  const visible = servers
+    .filter((sv) => (maxPing == null || sv.ping <= maxPing) &&
+      (minPlayers == null || sv.playing >= minPlayers) &&
+      (maxPlayers == null || sv.playing <= maxPlayers))
+    .sort((x, y) => byPing ? (x.ping - y.ping || x.playing - y.playing)
+                           : (x.playing - y.playing || x.ping - y.ping));
+  const countEl = document.getElementById("serverCount");
+  if (countEl) countEl.textContent = servers.length
+    ? visible.length + " de " + servers.length + " servidor(es)" : "";
   document.getElementById("serverList").replaceChildren(
-    ...(servers.length
-      ? servers.map((sv) => {
+    ...(visible.length
+      ? visible.map((sv) => {
           const row = el("div", "opt");
           const txt = el("div", "txt");
           txt.append(el("b", null, sv.playing + "/" + sv.maxPlayers + " jogadores"),
             el("small", null, "ping " + sv.ping + " ms · " + sv.id.slice(0, 8) + "…"));
-          row.append(txt, actionButton("icon game-enter play", "▶ Entrar",
-            "server-join", sv.id, "Entrar neste servidor"));
+          row.append(txt,
+            actionButton("icon game-enter", "⧉ Link", "server-copy", sv.id,
+              "Copiar o link deste servidor"),
+            actionButton("icon game-enter play", "▶ Entrar",
+              "server-join", sv.id, "Entrar neste servidor"));
           return row;
         })
-      : [el("div", "opt empty", "Escolhe “Servidores” num jogo pra listar os públicos, do mais vazio pro mais cheio.")]));
+      : [el("div", "opt empty", servers.length
+          ? "Nenhum servidor passa nos filtros — afrouxa o ping/faixa de jogadores."
+          : "Escolhe “Servidores” num jogo pra listar os públicos, do mais vazio pro mais cheio.")]));
 }
 function rememberGame(g, favorite) {
   const existing = games.find((x) => x.placeId === g.placeId);
@@ -421,12 +638,33 @@ async function playGame(g, serverId = null) {
 // Contas: ações
 // ------------------------------------------------------------------
 async function resolveInto(a) {
-  const r = await invoke("resolve_account", { username: a.name });
-  a.name = r.username;
+  // Com ID salvo, consulta pelo ID: detecta username/display name
+  // mudados e banida/desativada. Sem ID, resolve pelo username.
+  const hasId = /^\d+$/.test(a.id ?? "") && a.id !== "0";
+  const r = hasId
+    ? await invoke("account_health", { userId: Number(a.id) })
+    : await invoke("resolve_account", { username: a.name });
+  const changes = [];
+  if (r.username !== a.name) {
+    if (accounts.some((x) => x !== a && x.name.toLowerCase() === r.username.toLowerCase())) {
+      changes.push("username atual é " + r.username + ", mas já existe outra conta com esse nome aqui — mantive o nome antigo no card");
+    } else {
+      changes.push("username mudou: " + a.name + " → " + r.username);
+      if (lastAccount === a.name) lastAccount = r.username;
+      a.name = r.username;
+    }
+  }
+  if (r.display_name && a.displayName && r.display_name !== a.displayName)
+    changes.push("display name mudou: " + a.displayName + " → " + r.display_name);
   a.displayName = r.display_name ?? a.displayName ?? null;
   a.id = String(r.user_id);
   if (r.avatar_url) a.avatarUrl = r.avatar_url;
-  return r;
+  if (r.banned && !a.banned) changes.push("⚠ a API pública agora marca a conta como banida/desativada");
+  a.banned = !!r.banned;
+  a.created = r.created ?? a.created ?? null;
+  a.friendsCount = r.friends_count ?? a.friendsCount ?? null;
+  a.followersCount = r.followers_count ?? a.followersCount ?? null;
+  return { ...r, changes };
 }
 const refreshing = new Set();
 async function refreshAvatar(a, silent = false) {
@@ -434,10 +672,13 @@ async function refreshAvatar(a, silent = false) {
   if (refreshing.has(a.name)) return false;
   refreshing.add(a.name);
   try {
-    await resolveInto(a);
+    const r = await resolveInto(a);
     await persist();
     render();
-    if (!silent) toast("Avatar de " + a.name + " atualizado");
+    if (!silent)
+      toast(r.changes?.length ? a.name + ": " + r.changes.join("; ")
+                              : "Conta " + a.name + " atualizada (avatar e saúde pública)",
+        !!r.changes?.some((c) => c.includes("banida")));
     return true;
   } catch (e) {
     if (!silent) toast("Não consegui buscar o avatar: " + errText(e), true);
@@ -455,22 +696,7 @@ async function openOfficial(page, label) {
   }
 }
 async function copyUsername(a) {
-  try {
-    await navigator.clipboard.writeText(a.name);
-    toast("Username " + a.name + " copiado — cola no login oficial");
-    return;
-  } catch { /* tenta o caminho antigo abaixo */ }
-  const ta = document.createElement("textarea");
-  ta.value = a.name;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
-  document.body.appendChild(ta);
-  ta.select();
-  let ok = false;
-  try { ok = document.execCommand("copy"); } catch { ok = false; }
-  ta.remove();
-  toast(ok ? "Username " + a.name + " copiado — cola no login oficial"
-           : "Não consegui copiar; o username é " + a.name, !ok);
+  await copyText(a.name, "Username " + a.name + " copiado — cola no login oficial");
 }
 async function markActive(a) {
   for (const acc of accounts) {
@@ -527,6 +753,23 @@ async function openAccountBrowser(a, destination = "home", game = null) {
     a.lastPlaceId = game.placeId;
     const entry = rememberGame(game);
     entry.lastPlayed = new Date().toISOString();
+    // Histórico local desta conta NESTE app (contagem + último
+    // acesso) — é o que alimenta "mais jogado/recentes neste app".
+    a.playHistory = a.playHistory || [];
+    const hist = a.playHistory.find((h) => h.placeId === game.placeId);
+    if (hist) {
+      hist.count += 1;
+      hist.name = game.name;
+      hist.iconUrl = game.iconUrl ?? hist.iconUrl;
+      hist.lastPlayed = new Date().toISOString();
+    } else {
+      a.playHistory.push({ placeId: game.placeId, name: game.name,
+        iconUrl: game.iconUrl ?? null, count: 1,
+        lastPlayed: new Date().toISOString() });
+    }
+    a.playHistory = a.playHistory
+      .sort((x, y) => (y.lastPlayed || "").localeCompare(x.lastPlayed || ""))
+      .slice(0, 50);
     persistState();
     renderGames();
   }
@@ -538,7 +781,11 @@ async function openAccountBrowser(a, destination = "home", game = null) {
     ? "Página de " + game.name + " aberta no perfil de " + a.name + " — aperta Play lá e o Player abre nesta conta"
     : destination === "login"
       ? "Perfil de " + a.name + " aberto no login oficial — loga lá e depois marca “já loguei” no card"
-      : "Perfil de " + a.name + " aberto — a sessão fica no navegador");
+      : destination === "status"
+        ? "Status oficial de " + a.name + " aberto no perfil dela — avisos/punições aparecem lá, logado; o app não lê nem guarda isso"
+        : destination === "settings" || destination === "security"
+          ? "Página oficial aberta no perfil de " + a.name + " — o app não lê nem guarda nada dela"
+          : "Perfil de " + a.name + " aberto — a sessão fica no navegador");
   return true;
 }
 // Só existência da pasta do perfil (Rust não lê conteúdo/sessão).
@@ -550,10 +797,73 @@ async function refreshProfileDirs() {
       const exists = await invoke("account_profile_status",
         { username: a.name, browser: settings.browser });
       if (profileDirs[a.name] !== exists) { profileDirs[a.name] = exists; changed = true; }
+      const info = await invoke("account_profile_info",
+        { username: a.name, browser: settings.browser });
+      const mapped = { exists: !!info.exists, sizeBytes: info.size_bytes };
+      if (JSON.stringify(profileInfo[a.name]) !== JSON.stringify(mapped)) {
+        profileInfo[a.name] = mapped;
+        changed = true;
+      }
     } catch { /* indicador é opcional */ }
   }
   if (changed && !document.getElementById("view-accounts").classList.contains("hidden"))
     render();
+}
+// Favoritos públicos da conta (API pública, sem login). Se a
+// privacidade bloquear, mostra indisponível — sem contornar nada.
+async function openPublicFavorites(a) {
+  document.getElementById("favoritesTitle").textContent =
+    "⭐ Favoritos públicos de " + a.name;
+  const text = document.getElementById("favoritesText");
+  const box = document.getElementById("favoritesList");
+  text.textContent = "Consultando a API pública do Roblox (sem login)…";
+  box.replaceChildren();
+  openModal("favoritesModal");
+  if (!isTauri) {
+    text.textContent = "Favoritos públicos reais só no app instalado.";
+    return;
+  }
+  if (!/^\d+$/.test(a.id ?? "")) {
+    text.textContent = "Atualiza a conta primeiro (⟳ no card) pra pegar o ID dela.";
+    return;
+  }
+  try {
+    let data = favoritesCache[a.name];
+    if (!data) {
+      const r = await invoke("account_favorite_games", { userId: Number(a.id) });
+      data = {
+        available: !!r.available,
+        games: (r.games || []).map((g) => ({
+          placeId: g.place_id, universeId: g.universe_id, name: g.name,
+          iconUrl: g.icon_url, favorite: true, lastPlayed: null, playing: g.playing,
+        })),
+      };
+      favoritesCache[a.name] = data;
+    }
+    if (!data.available) {
+      text.textContent = "Favoritos públicos indisponíveis nesta conta — a privacidade dela bloqueia essa lista. O app não tenta contornar com sessão/cookie.";
+      return;
+    }
+    text.textContent = data.games.length
+      ? "Jogos que " + a.name + " favoritou no Roblox (lista pública da conta). Abrir no perfil dela registra no histórico local deste app."
+      : a.name + " não tem jogos favoritos públicos.";
+    box.replaceChildren(...data.games.map((g) => {
+      const row = el("div", "opt");
+      const txt = el("div", "txt");
+      txt.append(el("b", null, g.name),
+        el("small", null, [fmtPlayers(g.playing), "PlaceId " + g.placeId].filter(Boolean).join(" · ")));
+      const open = actionButton("icon game-enter play", "▶ No perfil dela",
+        "fav-open", String(g.placeId), "Abrir " + g.name + " no perfil de " + a.name);
+      open.dataset.account = a.name;
+      const copy = actionButton("icon game-enter", "⧉ Link", "game-copy",
+        String(g.placeId), "Copiar o link oficial de " + g.name);
+      copy.dataset.gameName = g.name;
+      row.append(gameIcon(g), txt, copy, open);
+      return row;
+    }));
+  } catch (e) {
+    text.textContent = "Não consegui consultar agora: " + errText(e);
+  }
 }
 // Jogar por conta: escolhe o jogo (favoritos/recentes/último da
 // conta) e abre a página oficial dele no perfil dela.
@@ -682,6 +992,50 @@ document.addEventListener("click", async (ev) => {
       btn.textContent = "…";
       await refreshAvatar(a);
     } else if (a && action === "launch") openPlayModal(a);
+    else if (a && action === "fav-public") await openPublicFavorites(a);
+    else if (a && action === "acct-status") await openAccountBrowser(a, "status");
+    else if (a && action === "acct-settings") await openAccountBrowser(a, "settings");
+    else if (a && action === "acct-security") await openAccountBrowser(a, "security");
+    else if (a && action === "clear-profile") {
+      const size = profileInfo[a.name]?.exists
+        ? " (" + fmtBytes(profileInfo[a.name].sizeBytes) + " no disco)" : "";
+      if (!confirm("Limpar o perfil de " + a.name + size + "? Apaga só a pasta do perfil desta conta, incluindo a sessão guardada pelo navegador nela — próxima abertura pede login de novo. As outras contas não são tocadas.")) return;
+      if (!isTauri) return toast("Protótipo: limparia o perfil de " + a.name);
+      btn.disabled = true;
+      try {
+        const removed = await invoke("clear_account_profile",
+          { username: a.name, browser: settings.browser });
+        a.profileReady = false;
+        delete profileDirs[a.name];
+        delete profileInfo[a.name];
+        await persist();
+        render();
+        refreshProfileDirs();
+        toast(removed ? "Perfil de " + a.name + " apagado — loga de novo no próximo uso"
+                      : "Nenhum perfil encontrado pra " + a.name);
+      } catch (e) { toast(errText(e), true); }
+      finally { btn.disabled = false; }
+    } else if (action === "history-open") {
+      const acc = accounts.find((x) => x.name === btn.dataset.account);
+      const hist = acc?.playHistory?.find((h) => h.placeId === placeId);
+      if (acc && hist)
+        await openAccountBrowser(acc, "game",
+          { placeId: hist.placeId, name: hist.name, iconUrl: hist.iconUrl });
+    } else if (action === "fav-open") {
+      const acc = accounts.find((x) => x.name === btn.dataset.account);
+      const g = (favoritesCache[btn.dataset.account]?.games || [])
+        .find((x) => x.placeId === placeId);
+      document.getElementById("favoritesModal").close();
+      if (acc && g) await openAccountBrowser(acc, "game", g);
+    } else if (action === "game-copy") {
+      const gname = game?.name || btn.dataset.gameName || "jogo";
+      await copyText("https://www.roblox.com/games/" + placeId,
+        "Link oficial de " + gname + " copiado");
+    } else if (action === "server-copy" && serverGame) {
+      await copyText(
+        "roblox://placeId=" + serverGame.placeId + "&gameInstanceId=" + name,
+        "Link do servidor copiado (entra com a conta logada no Player)");
+    }
     else if (a && action === "copy-user") await copyUsername(a);
     else if (a && action === "login") await officialLogin(a);
     else if (a && action === "auth") await openAccountBrowser(a, "login");
@@ -867,6 +1221,35 @@ document.getElementById("searchGame").onclick = searchGame;
 document.getElementById("placeSearch").addEventListener("keydown", (e) => {
   if (e.key === "Enter") searchGame();
 });
+document.getElementById("refreshPlaying").onclick = async () => {
+  if (!isTauri) return toast("Jogadores reais só no app instalado");
+  const saved = games.filter((g) => g.universeId);
+  if (!saved.length) return toast("Nenhum jogo salvo com dados pra atualizar");
+  const btn = document.getElementById("refreshPlaying");
+  btn.disabled = true;
+  btn.textContent = "Atualizando…";
+  try {
+    const updates = await invoke("refresh_games_playing",
+      { universeIds: saved.map((g) => g.universeId) });
+    let changed = 0;
+    for (const u of updates) {
+      const g = games.find((x) => x.universeId === u.universe_id);
+      if (g && g.playing !== u.playing) { g.playing = u.playing; changed++; }
+    }
+    persistState();
+    renderGames();
+    toast("Jogadores online atualizados em " + updates.length + " jogo(s)");
+  } catch (e) {
+    toast("Não consegui atualizar: " + errText(e), true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "⟳ Atualizar jogadores";
+  }
+};
+for (const id of ["serverSort", "serverMaxPing", "serverMinPlayers", "serverMaxPlayers"]) {
+  document.getElementById(id).addEventListener("input", renderGames);
+  document.getElementById(id).addEventListener("change", renderGames);
+}
 document.getElementById("joinVip").onclick = async () => {
   const link = document.getElementById("vipLink").value.trim();
   if (!link) return toast("Cola o link VIP primeiro", true);
@@ -891,8 +1274,9 @@ document.getElementById("wipeData").onclick = async () => {
     if (isTauri) await invoke("wipe_local_data");
     else { localStorage.removeItem("organizador-contas"); localStorage.removeItem("organizador-estado"); }
     accounts = []; games = []; groups = [...DEFAULT_GROUPS];
-    lastAccount = null; profileDirs = {};
-    settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto" };
+    lastAccount = null; profileDirs = {}; profileInfo = {};
+    for (const k of Object.keys(favoritesCache)) delete favoritesCache[k];
+    settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto", compact: false };
     applySettings(); render(true); renderGroups(); renderGames();
     toast("Dados locais apagados");
   } catch (e) { toast("Não consegui apagar: " + errText(e), true); }
@@ -935,11 +1319,13 @@ document.getElementById("passwordModal").addEventListener("close", () => {
 document.getElementById("exportBackup").onclick = async () => {
   if (!isTauri) return toast("Backup criptografado só no app instalado");
   if (!accounts.length) return toast("Nenhuma conta pra exportar", true);
-  const pw = await askPassword("Exportar backup",
-    "Escolhe uma senha pro arquivo. Sem ela ninguém abre o backup — e ela não fica salva em lugar nenhum.", true);
+  const pw = await askPassword("Exportar backup completo",
+    "Contas, grupos, jogos, preferências e histórico local — nunca perfis de navegador nem sessões. Escolhe uma senha pro arquivo: sem ela ninguém abre o backup, e ela não fica salva em lugar nenhum.", true);
   if (!pw) return;
   try {
-    const content = await invoke("export_backup", { password: pw, accounts: accounts.map(toBackend) });
+    const content = await invoke("export_backup", {
+      password: pw, accounts: accounts.map(toBackend), state: stateToBackend(),
+    });
     const blob = new Blob([content], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -964,12 +1350,20 @@ document.getElementById("backupFile").onchange = async (ev) => {
   if (!pw) return;
   try {
     const imported = await invoke("import_backup", { password: pw, content });
-    if (!confirm(`O backup tem ${imported.length} conta(s). Substituir as ${accounts.length} atuais?`)) return;
-    accounts = imported.map(fromBackend);
+    const importedAccounts = imported.accounts || [];
+    const hasState = !!imported.state;
+    if (!confirm(`O backup tem ${importedAccounts.length} conta(s)` +
+        (hasState ? " e as preferências/grupos/jogos salvos" : " (backup antigo, só contas)") +
+        `. Substituir as ${accounts.length} atuais? Perfis/sessões não vêm no backup.`)) return;
+    accounts = importedAccounts.map(fromBackend);
+    if (hasState) stateFromBackend(imported.state);
     for (const a of accounts) if (!groups.includes(a.group)) groups.push(a.group);
+    if (lastAccount && !accounts.some((a) => a.name === lastAccount)) lastAccount = null;
+    profileDirs = {}; profileInfo = {};
+    applySettings();
     await persist(); persistState();
-    render(); renderGroups();
-    toast("Backup importado ✓");
+    render(); renderGroups(); renderGames(); refreshProfileDirs();
+    toast("Backup importado ✓ — loga de novo em cada perfil quando for jogar");
   } catch (e) { toast("Não consegui importar: " + errText(e), true); }
 };
 
@@ -978,6 +1372,7 @@ document.getElementById("backupFile").onchange = async (ev) => {
 // ------------------------------------------------------------------
 function applySettings() {
   document.documentElement.style.setProperty("--accent", settings.accent);
+  document.body.classList.toggle("compact", !!settings.compact);
   for (const btn of document.querySelectorAll("[data-setting]")) {
     const on = !!settings[btn.dataset.setting];
     btn.classList.toggle("on", on);
@@ -991,9 +1386,9 @@ function applySettings() {
   document.getElementById("pollSecsVal").textContent = settings.pollSecs + "s";
   document.getElementById("browserChoice").value = settings.browser;
 }
-document.getElementById("search").oninput = () => render(true);
-document.getElementById("groupFilter").onchange = () => render(true);
-document.getElementById("sortBy").onchange = () => render(true);
+document.getElementById("search").oninput = () => render();
+document.getElementById("groupFilter").onchange = () => render();
+document.getElementById("sortBy").onchange = () => render();
 document.querySelectorAll("#nav button").forEach((b) => {
   b.onclick = () => {
     document.querySelectorAll("#nav button").forEach((x) => x.classList.remove("active"));
@@ -1028,7 +1423,15 @@ document.getElementById("pollSecs").oninput = (e) => {
   document.getElementById("pollSecsVal").textContent = e.target.value + "s";
   persistState();
 };
+document.getElementById("openShortcuts").onclick = () => openModal("shortcutsModal");
+document.getElementById("openShortcutsOpt").onclick = () => openModal("shortcutsModal");
 document.addEventListener("keydown", (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
+  if (e.key === "?" && !typing && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    openModal("shortcutsModal");
+    return;
+  }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
     e.preventDefault();
     document.querySelector('[data-view="accounts"]').click();

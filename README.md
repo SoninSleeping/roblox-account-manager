@@ -72,6 +72,37 @@ específico/VIP) usa a sessão atual do Player, e pra conta específica
 o caminho confiável é "👤 No perfil…" (ou o Jogar do card), que
 inicia a partir do perfil autenticado.
 
+## v0.6.0 (backup completo, saúde da conta, histórico local)
+
+- **Backup completo**: contas + grupos, jogos favoritos/recentes,
+  preferências, navegador, última conta e histórico local, no
+  mesmo arquivo criptografado (formato v3; backup antigo só de
+  contas continua importando). Nunca inclui perfis de navegador
+  nem sessões — depois de restaurar, loga de novo em cada perfil.
+- **Saúde pública da conta**: atualizar pelo user_id detecta
+  username/display name mudados e conta banida/desativada
+  (API pública, sem login), com data de criação e contagem pública
+  de amigos/seguidores no card.
+- **Status/Configurações/Segurança por conta**: botões abrem as
+  páginas oficiais (`/report-appeals`, `/my/account`, aba de
+  segurança) dentro do perfil daquela conta. Avisos, punições e
+  ban aparecem lá, logado na página oficial — o app não lê nem
+  guarda nada disso, sem sessão/cookie e sem API autenticada.
+- **Mais jogado e recentes por conta**, em duas fontes rotuladas:
+  histórico local deste app (contagem + último acesso do que foi
+  aberto pelo perfil dela aqui) e favoritos públicos da conta via
+  API pública (se a privacidade bloquear, mostra indisponível sem
+  tentar contornar). Sem presença nem rastreamento.
+- **Games**: atualizar jogadores online dos favoritos/recentes em
+  lote, filtros de servidor (ping máximo, faixa de jogadores),
+  ordenação por ping e copiar link oficial do jogo/servidor.
+- **Perfis**: tamanho em disco do perfil de cada conta e limpar o
+  perfil só daquela conta (com confirmação e proteções
+  anti-symlink), sem tocar nas outras.
+- **UX**: visão compacta persistida, arrastar pra reordenar contas
+  dentro do grupo, modal de atalhos (`?`) e Ctrl+K encontrando
+  também jogos favoritos.
+
 ## v0.5.1 (aproveitado da versão paralela do Kaio)
 
 Revisão da v0.5.0-dev que o Kaio fez em paralelo: o perfil por

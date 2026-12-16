@@ -9,7 +9,7 @@
 <body>
 <aside>
   <h1>Roblox</h1>
-  <div class="ver">Account Manager · v0.5.1</div>
+  <div class="ver">Account Manager · v0.6.0</div>
   <nav id="nav">
     <button data-view="accounts" class="active">👤&nbsp; Accounts</button>
     <button data-view="groups">👥&nbsp; Groups</button>
@@ -17,6 +17,7 @@
     <button data-view="options">⚙&nbsp; Options</button>
   </nav>
   <div class="spacer"></div>
+  <button class="close shortcuts-btn" id="openShortcuts" title="Atalhos de teclado">⌨ Atalhos (?)</button>
   <button class="close" id="closeRoblox">Fechar Roblox</button>
 </aside>
 
@@ -34,6 +35,7 @@
       <button class="icon refresh-btn" id="importUsers" title="Adicionar vários usernames de uma vez">＋ Importar</button>
       <button class="icon refresh-btn" id="refreshAvatars" title="Buscar de novo o avatar/skin de todas as contas">⟳ Avatares</button>
     </div>
+    <div id="searchGames" class="hidden"></div>
     <div class="grid" id="grid"></div>
   </section>
 
@@ -55,8 +57,22 @@
         <small>“▶ Entrar” aqui usa o protocolo roblox://, que não identifica conta: entra quem já está logado no Roblox Player. Pra jogar numa conta específica, usa “👤 No perfil…” — abre a página oficial do jogo no perfil daquela conta e o Play de lá abre o Player nela.</small></div></div>
     </div></div>
     <div class="section"><h4>Resultados da busca</h4><div class="panel" id="searchResults"></div></div>
-    <div class="section"><h4>Favoritos e recentes</h4><div class="panel" id="gameList"></div></div>
-    <div class="section"><h4 id="serverTitle">Servidores públicos</h4><div class="panel" id="serverList"></div></div>
+    <div class="section"><h4>Favoritos e recentes</h4>
+      <div class="panel"><div class="opt"><div class="txt"><b>Jogadores online agora</b>
+        <small>Atualiza o “jogando” de todos os favoritos e recentes salvos, em lote e com pausa entre as consultas.</small></div>
+        <button class="icon refresh-btn" id="refreshPlaying">⟳ Atualizar jogadores</button></div></div>
+      <div class="panel" id="gameList"></div></div>
+    <div class="section"><h4 id="serverTitle">Servidores públicos</h4>
+      <div class="panel server-filters">
+        <label>Ordenar <select id="serverSort" aria-label="Ordenar servidores">
+          <option value="players">Mais vazio primeiro</option>
+          <option value="ping">Menor ping primeiro</option></select></label>
+        <label>Ping máx. <input id="serverMaxPing" type="number" min="0" max="2000" step="10" placeholder="sem limite" aria-label="Ping máximo"></label>
+        <label>Jogadores de <input id="serverMinPlayers" type="number" min="0" max="200" placeholder="0" aria-label="Mínimo de jogadores"></label>
+        <label>até <input id="serverMaxPlayers" type="number" min="0" max="200" placeholder="sem limite" aria-label="Máximo de jogadores"></label>
+        <span class="val" id="serverCount"></span>
+      </div>
+      <div class="panel" id="serverList"></div></div>
     <div class="section"><h4>Servidor privado (VIP)</h4><div class="panel">
       <div class="opt"><div class="txt"><b>Entrar por link VIP</b>
         <small>Cola o link oficial do servidor privado. Ele é validado e remontado no app, sem guardar o código.</small></div>
@@ -78,6 +94,14 @@
           <button class="icon accent-swatch" data-accent="#9db4c8">&nbsp;</button>
           <button class="icon accent-swatch" data-accent="#c8a2a2">&nbsp;</button>
         </span></div>
+    </div></div>
+
+    <div class="section"><h4>Aparência</h4><div class="panel">
+      <div class="opt"><div class="txt"><b>Visão compacta dos cards</b>
+        <small>Cards menores e mais densos pra caber mais contas na tela. Arrasta os cards (na ordem manual) pra reordenar dentro do grupo.</small></div>
+        <button class="switch" data-setting="compact" role="switch" aria-label="Visão compacta dos cards"></button></div>
+      <div class="opt link" id="openShortcutsOpt"><div class="txt"><b>Atalhos de teclado</b>
+        <small>Ctrl+K busca contas e jogos favoritos · ? abre esta lista · Esc fecha janelas.</small></div><span>›</span></div>
     </div></div>
 
     <div class="section"><h4>Monitoramento</h4><div class="panel">
@@ -110,16 +134,16 @@
 
     <div class="section"><h4>Backup criptografado</h4><div class="panel">
       <div class="opt link" id="exportBackup"><div class="txt">
-        <b>Export all accounts</b><small>Arquivo de backup criptografado com senha tua (Argon2id + XChaCha20-Poly1305). Só dados do manager, sem cookie de sessão.</small></div><span>›</span></div>
+        <b>Exportar backup completo</b><small>Contas (com histórico local de jogos), grupos, jogos favoritos/recentes e preferências, criptografado com senha tua (Argon2id + XChaCha20-Poly1305). Nunca inclui perfis de navegador nem sessões — depois de restaurar, loga de novo em cada perfil.</small></div><span>›</span></div>
       <div class="opt link" id="importBackup"><div class="txt">
-        <b>Import from backup</b><small>Restaurar contas de um backup criptografado. Pede a senha e confirma antes de substituir.</small></div><span>›</span></div>
+        <b>Importar backup</b><small>Restaura contas e preferências de um backup criptografado (backup antigo, só de contas, também abre). Pede a senha e confirma antes de substituir. Perfis/sessões não vêm no backup.</small></div><span>›</span></div>
     </div></div>
 
     <div class="section"><h4>Sobre e privacidade</h4><div class="panel">
-      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.5.1</b>
+      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.6.0</b>
         <small>App pessoal, sem afiliação com a Roblox Corporation. Teus dados ficam só neste PC: nenhum servidor, nenhuma telemetria, nenhum cookie. A única rede é consultar as APIs públicas oficiais do Roblox pra buscar avatar/skin e display name pelo username. Sem senha do Roblox e sem cookie de sessão — cada conta loga na página oficial dentro do perfil de navegador dela, e a sessão fica guardada pelo navegador. O app nunca lê essa sessão; respeita os Termos de Uso do Roblox.</small></div></div>
       <div class="opt"><div class="txt"><b>Portabilidade dos teus dados</b>
-        <small>Exporta tudo num arquivo teu pelo backup criptografado acima e importa onde quiser. O arquivo é teu, a senha é tua, nada passa por servidor.</small></div></div>
+        <small>Exporta tudo num arquivo teu pelo backup criptografado acima e importa onde quiser. O arquivo é teu, a senha é tua, nada passa por servidor. Perfis de navegador e sessões nunca entram no backup.</small></div></div>
       <div class="opt link danger" id="wipeData"><div class="txt">
         <b>Apagar todos os dados locais</b><small>Remove contas, preferências, backups locais e os perfis persistentes de navegador (incluindo as sessões que o navegador guardou neles). Não apaga nenhuma conta do Roblox e não tem desfazer — exporta um backup antes se quiser guardar.</small></div><span>›</span></div>
     </div></div>
@@ -199,6 +223,25 @@
   </div>
   <button class="submit" id="passwordOk">Confirmar</button>
   <button class="cancel" data-close="passwordModal">Cancelar</button>
+</dialog>
+
+<dialog id="favoritesModal">
+  <h3 id="favoritesTitle">Favoritos públicos</h3>
+  <p id="favoritesText"></p>
+  <div id="favoritesList"></div>
+  <button class="cancel" data-close="favoritesModal">Fechar</button>
+</dialog>
+
+<dialog id="shortcutsModal">
+  <h3>Atalhos de teclado</h3>
+  <div class="shortcut-list">
+    <div class="opt"><div class="txt"><b>Ctrl+K</b><small>Buscar contas e jogos favoritos</small></div></div>
+    <div class="opt"><div class="txt"><b>?</b><small>Abrir esta lista de atalhos</small></div></div>
+    <div class="opt"><div class="txt"><b>Esc</b><small>Fechar a janela aberta</small></div></div>
+    <div class="opt"><div class="txt"><b>Enter</b><small>Buscar jogo (na aba Games)</small></div></div>
+    <div class="opt"><div class="txt"><b>Arrastar card</b><small>Reordenar contas dentro do grupo (ordem manual)</small></div></div>
+  </div>
+  <button class="cancel" data-close="shortcutsModal">Fechar</button>
 </dialog>
 
 <input type="file" id="backupFile" accept=".json,application/json" class="hidden">

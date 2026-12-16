@@ -1,6 +1,6 @@
 # Termos de uso
 
-Última atualização: 2026-12-16 · Versão do app: 0.5.1
+Última atualização: 2026-12-16 · Versão do app: 0.6.0
 
 ## O que é
 
