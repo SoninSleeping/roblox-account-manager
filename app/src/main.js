@@ -1,4 +1,4 @@
-// Frontend do organizador (v0.4.0).
+// Frontend do organizador (v0.4.1).
 // Blueprint de segurança: renderização só com createElement/
 // textContent/setAttribute — nenhuma inserção de HTML com dados dinâmicos.
 // No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
@@ -189,13 +189,17 @@ function render(animate = false) {
     const lastTxt = days === null ? "sem uso registrado"
       : days === 0 ? "usada hoje"
       : "último uso há " + days + "d" + (days >= 20 ? " ●" : "");
+    const isActive = (a.papel || "").includes("este PC");
     const card = el("article",
-      "card" + (a.running ? " is-running" : "") + (a.fav ? " is-fav" : "") + (animate ? " enter" : ""));
+      "card" + (a.running ? " is-running" : "") + (a.fav ? " is-fav" : "") +
+      (isActive ? " is-active" : "") + (animate ? " enter" : ""));
     if (animate) card.style.setProperty("--i", Math.min(i, 12));
     card.appendChild(avatarEl(a, i));
     card.appendChild(el("h3", null, a.displayName || a.name));
     card.appendChild(el("p", null, "@" + a.name + " · ID " + a.id));
-    card.appendChild(el("span", "tag", a.group + (a.running ? " · rodando" : "")));
+    const tag = el("span", "tag" + (isActive ? " active" : ""),
+      isActive ? "● conta ativa neste PC" : a.group + (a.running ? " · rodando" : ""));
+    card.appendChild(tag);
     card.appendChild(el("p", null, a.papel || ""));
     if (a.notes) card.appendChild(el("p", "notes", a.notes));
     card.appendChild(el("p", null, lastTxt));
@@ -220,8 +224,19 @@ function render(animate = false) {
       actionButton("icon", "🗑", "remove", a.name, "Remover " + a.name)
     );
     card.appendChild(row);
-    card.appendChild(actionButton("launch", "▶ Abrir Roblox", "launch", a.name,
-      "Abrir o Roblox oficial (conta da sessão do PC)"));
+    const row2 = el("div", "row");
+    row2.append(
+      actionButton("icon", "⧉ Copiar username", "copy-user", a.name,
+        "Copiar o username de " + a.name + " pra colar no login oficial"),
+      actionButton("icon", "🔑 Login oficial", "login", a.name,
+        "Abrir a página oficial de login do Roblox")
+    );
+    card.appendChild(row2);
+    card.appendChild(actionButton("icon browser-btn", "🌐 Abrir conta no navegador",
+      "browser", a.name,
+      "Abre " + a.name + " num perfil de navegador só dela: primeira vez loga na página oficial, depois abre direto na conta"));
+    card.appendChild(actionButton("launch", "▶ Jogar", "launch", a.name,
+      "Abrir a página inicial oficial do Roblox (conta da sessão do PC)"));
     return card;
   });
   const add = actionButton("add", null, "add", "", "Adicionar conta");
@@ -402,14 +417,68 @@ async function refreshAvatar(a, silent = false) {
     return false;
   } finally { refreshing.delete(a.name); }
 }
+async function openOfficial(page, label) {
+  if (!isTauri) { toast("Protótipo: abriria " + label); return true; }
+  try {
+    await invoke("open_official_page", { page });
+    return true;
+  } catch (e) {
+    toast("Não consegui abrir: " + errText(e), true);
+    return false;
+  }
+}
+async function copyUsername(a) {
+  try {
+    await navigator.clipboard.writeText(a.name);
+    toast("Username " + a.name + " copiado — cola no login oficial");
+    return;
+  } catch { /* tenta o caminho antigo abaixo */ }
+  const ta = document.createElement("textarea");
+  ta.value = a.name;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  ta.remove();
+  toast(ok ? "Username " + a.name + " copiado — cola no login oficial"
+           : "Não consegui copiar; o username é " + a.name, !ok);
+}
+async function markActive(a) {
+  for (const acc of accounts) {
+    if (acc !== a && (acc.papel || "").includes("este PC")) acc.papel = "Reserva";
+  }
+  a.papel = "Jogando · este PC";
+  await persist();
+  render();
+}
+async function officialLogin(a) {
+  if (!(await openOfficial("login", "o login oficial do Roblox"))) return;
+  toast("Login oficial aberto — digita a senha lá, na página do Roblox");
+  if (!(a.papel || "").includes("este PC") &&
+      confirm(`Marcar ${a.name} como a conta ativa deste PC? A ativa atual vira "Reserva".`)) {
+    await markActive(a);
+    toast(a.name + " agora é a conta ativa deste PC");
+  }
+}
+async function openAccountBrowser(a) {
+  if (!isTauri) return toast("Protótipo: abriria o navegador num perfil só de " + a.name);
+  try {
+    await invoke("open_account_browser", { username: a.name });
+    a.lastUsed = new Date().toISOString();
+    await persist();
+    render();
+    toast("Perfil de " + a.name + " aberto — primeira vez loga na página oficial, depois abre direto nela");
+  } catch (e) {
+    toast(errText(e) + " — abrindo o login oficial padrão", true);
+    await officialLogin(a);
+  }
+}
 async function launch(a) {
   a.lastUsed = new Date().toISOString();
-  if (isTauri) {
-    try {
-      await invoke("open_roblox", { placeId: null });
-      toast("Abrindo o Roblox oficial… (conta logada é a da sessão do PC)");
-    } catch (e) { toast("Não consegui abrir o Roblox: " + errText(e), true); }
-  } else toast("Protótipo: abriria o Roblox oficial para " + a.name);
+  if (await openOfficial("home", "a página inicial oficial do Roblox"))
+    toast("Abrindo a página inicial do Roblox… (conta logada é a da sessão do PC)");
   await persist();
   render();
 }
@@ -479,6 +548,9 @@ document.addEventListener("click", async (ev) => {
       btn.textContent = "…";
       await refreshAvatar(a);
     } else if (a && action === "launch") await launch(a);
+    else if (a && action === "copy-user") await copyUsername(a);
+    else if (a && action === "login") await officialLogin(a);
+    else if (a && action === "browser") await openAccountBrowser(a);
     else if (game && action === "game-play") await playGame(game);
     else if (game && action === "game-fav") {
       const entry = rememberGame(game);
@@ -551,7 +623,21 @@ document.getElementById("confirmAdd").onclick = async (ev) => {
   document.getElementById("newUser").value = "";
   document.getElementById("modal").close();
   render(); renderGroups();
-  toast(a.name + " adicionada" + (a.avatarUrl ? " com avatar ✓" : ""));
+  document.getElementById("addedTitle").textContent = a.name + " salva ✓";
+  document.getElementById("addedText").textContent =
+    "Só o username ficou salvo aqui — a senha nunca entra neste app. " +
+    "Abre a conta no navegador (perfil só dela) e loga na página oficial; " +
+    "depois ela abre direto nessa conta, sem digitar de novo.";
+  document.getElementById("addedLogin").onclick = async () => {
+    document.getElementById("addedModal").close();
+    await officialLogin(a);
+  };
+  document.getElementById("addedCopy").onclick = () => copyUsername(a);
+  document.getElementById("addedBrowser").onclick = async () => {
+    document.getElementById("addedModal").close();
+    await openAccountBrowser(a);
+  };
+  openModal("addedModal");
 };
 document.getElementById("importUsers").onclick = (ev) => {
   fillGroupSelects();

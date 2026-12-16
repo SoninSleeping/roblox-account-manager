@@ -19,7 +19,7 @@ const MAX_ACCOUNTS: usize = 500;
 pub(crate) const MAX_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const MAX_ACCOUNTS_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PASSWORD_CHARS: usize = 1024;
-pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.4.0 (organizador local de contas)";
+pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.4.1 (organizador local de contas)";
 // Argon2id dos backups novos (v2): 64 MiB, 3 iterações, 1 lane —
 // acima do mínimo OWASP (19 MiB/2). Os parâmetros vão gravados no
 // arquivo; backups v1 (default da crate) continuam abrindo.
@@ -122,6 +122,36 @@ pub(crate) fn validate_open_url(raw: &str) -> Result<Url, String> {
         },
         _ => Err("esquema de URL não permitido".into()),
     }
+}
+
+/// Páginas oficiais fixas que o frontend pode pedir pelo nome.
+/// O frontend nunca manda URL: só "login" ou "home", e a URL é
+/// constante aqui — sem senha, sem cookie, sem login automático.
+pub(crate) fn official_page_url(page: &str) -> Result<&'static str, String> {
+    match page {
+        "login" => Ok("https://www.roblox.com/login"),
+        "home" => Ok("https://www.roblox.com/home"),
+        _ => Err("página oficial desconhecida".into()),
+    }
+}
+
+/// Nome do perfil de navegador da conta, derivado do username:
+/// só [a-z0-9_-], com prefixo fixo. O perfil guarda a sessão no
+/// próprio navegador — o app nunca lê cookie/senha/sessão dele,
+/// só abre o navegador apontando pra esse perfil.
+pub(crate) fn browser_profile_dir(username: &str) -> Result<String, String> {
+    if !valid_username(username) {
+        return Err("username inválido".into());
+    }
+    let clean: String = username
+        .chars()
+        .map(|c| c.to_ascii_lowercase())
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+        .collect();
+    if clean.is_empty() || clean.len() > 20 {
+        return Err("username inválido".into());
+    }
+    Ok(format!("roblox-{clean}"))
 }
 
 /// Arquivos locais que o comando "apagar todos os dados" pode
@@ -706,6 +736,33 @@ mod tests {
         assert!(validate_open_url("javascript:alert(1)").is_err());
         assert!(validate_open_url("cmd://calc").is_err());
         assert!(validate_open_url("https://user@www.roblox.com/").is_err());
+    }
+
+    #[test]
+    fn official_pages_are_fixed() {
+        assert_eq!(
+            official_page_url("login").unwrap(),
+            "https://www.roblox.com/login"
+        );
+        assert_eq!(
+            official_page_url("home").unwrap(),
+            "https://www.roblox.com/home"
+        );
+        assert!(official_page_url("https://evil.com").is_err());
+        assert!(official_page_url("../login").is_err());
+        assert!(validate_open_url(official_page_url("login").unwrap()).is_ok());
+    }
+
+    #[test]
+    fn browser_profile_dir_sanitized() {
+        assert_eq!(
+            browser_profile_dir("Conta_Teste1").unwrap(),
+            "roblox-conta_teste1"
+        );
+        assert!(browser_profile_dir("../evil").is_err());
+        assert!(browser_profile_dir("a b").is_err());
+        assert!(browser_profile_dir("ab").is_err());
+        assert!(browser_profile_dir("nome;rm").is_err());
     }
 
     #[test]

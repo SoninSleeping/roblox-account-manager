@@ -1,4 +1,4 @@
-// Backend Rust do gerenciador (v0.4.0).
+// Backend Rust do gerenciador (v0.4.1).
 // Regras permanentes: docs/SEGURANCA-BLUEPRINT.md (fronteira de
 // confiança, zero trust nos inputs, whitelist de URLs, zeroize).
 //
@@ -10,11 +10,11 @@
 mod logic;
 
 use logic::{
-    decrypt_backup, encrypt_backup, is_roblox_player, is_wipe_file_name, parse_accounts,
-    parse_place_id, parse_state, parse_vip_link, sanitize_api_text, valid_avatar_url,
-    valid_game_instance_id, valid_link_code, valid_username, validate_accounts, validate_open_url,
-    validate_search_query, validate_state, Account, AppState, GameEntry, ResolvedAccount,
-    ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT, WIPE_FILE_NAMES,
+    browser_profile_dir, decrypt_backup, encrypt_backup, is_roblox_player, is_wipe_file_name,
+    official_page_url, parse_accounts, parse_place_id, parse_state, parse_vip_link,
+    sanitize_api_text, valid_avatar_url, valid_game_instance_id, valid_link_code, valid_username,
+    validate_accounts, validate_open_url, validate_search_query, validate_state, Account, AppState,
+    GameEntry, ResolvedAccount, ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT, WIPE_FILE_NAMES,
 };
 use serde::Serialize;
 use std::io::Write as _;
@@ -470,6 +470,82 @@ fn join_vip_link(link: String) -> Result<(), String> {
     join_game(place.to_string(), None, Some(code))
 }
 
+/// Página oficial fixa ("login" ou "home") no navegador padrão.
+/// URL constante no Rust; o login é digitado pela pessoa na página
+/// oficial e a sessão fica com o próprio Roblox/navegador.
+#[tauri::command]
+fn open_official_page(page: String) -> Result<(), String> {
+    let raw = official_page_url(page.trim())?;
+    let url = validate_open_url(raw)?.to_string();
+    open_url_validated(&url)
+}
+
+/// Abre a conta num perfil de navegador separado (Edge ou Chrome,
+/// caminhos fixos conhecidos do Windows, sem shell, argumentos em
+/// array). Na primeira vez a pessoa loga na página oficial dentro
+/// daquele perfil; a sessão fica guardada pelo próprio navegador e
+/// o Play dali abre o cliente naquela conta. O app nunca lê, copia
+/// ou guarda cookie/senha/sessão — só lança o navegador.
+#[tauri::command]
+fn open_account_browser(username: String) -> Result<(), String> {
+    let profile = browser_profile_dir(username.trim())?;
+    let url = validate_open_url(official_page_url("home")?)?.to_string();
+    #[cfg(target_os = "windows")]
+    {
+        let mut candidates: Vec<PathBuf> = Vec::new();
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(base) = std::env::var_os(var) {
+                candidates.push(
+                    PathBuf::from(&base)
+                        .join("Microsoft")
+                        .join("Edge")
+                        .join("Application")
+                        .join("msedge.exe"),
+                );
+                candidates.push(
+                    PathBuf::from(&base)
+                        .join("Google")
+                        .join("Chrome")
+                        .join("Application")
+                        .join("chrome.exe"),
+                );
+            }
+        }
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            candidates.push(
+                PathBuf::from(&local)
+                    .join("Google")
+                    .join("Chrome")
+                    .join("Application")
+                    .join("chrome.exe"),
+            );
+            candidates.push(
+                PathBuf::from(&local)
+                    .join("Microsoft")
+                    .join("Edge")
+                    .join("Application")
+                    .join("msedge.exe"),
+            );
+        }
+        let exe = candidates
+            .into_iter()
+            .find(|p| p.is_file())
+            .ok_or("Edge/Chrome não encontrado neste PC")?;
+        std::process::Command::new(exe)
+            .arg(format!("--profile-directory={profile}"))
+            .arg("--no-first-run")
+            .arg(&url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|_| "não consegui abrir o navegador".to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (profile, url);
+        Err("perfil de navegador por conta só no Windows".into())
+    }
+}
+
 /// Atalho externo (ex.: configurações oficiais): whitelist manda.
 #[tauri::command]
 fn open_link(url: String) -> Result<(), String> {
@@ -770,6 +846,8 @@ pub fn run() {
             roblox_process_stats,
             close_roblox,
             open_roblox,
+            open_official_page,
+            open_account_browser,
             join_game,
             join_vip_link,
             open_link,

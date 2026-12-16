@@ -38,6 +38,37 @@ Suba esta pasta para um repositório e rode manualmente o workflow
 workflow está em `.github/workflows/build-windows.yml` e compila
 sem instalador por enquanto (`--no-bundle`).
 
+## Como adicionar e jogar (3 passos)
+
+1. **Adicionar conta** — digita só o username. O app busca avatar/skin
+   e salva só isso localmente; a senha nunca entra no app.
+2. **Abrir conta no navegador** — no card (ou logo depois de salvar),
+   aperta "Abrir conta no navegador": abre Edge/Chrome num perfil só
+   daquela conta, na página inicial oficial. Na primeira vez, loga
+   manualmente na página do Roblox dentro daquele perfil; a sessão
+   fica guardada pelo próprio navegador (o app nunca lê cookie/senha).
+   Depois, esse botão abre direto naquela conta, e o Play de lá abre
+   o cliente do Roblox nela. Cada conta tem seu perfil, então dá pra
+   deixar todas logadas, cada uma no seu.
+3. **Jogar** — aperta "Jogar" no card: abre a página inicial oficial
+   (`roblox.com/home`) no navegador padrão. "Login oficial" e
+   "Copiar username" continuam no card pra quando precisar.
+
+## v0.4.1 (fluxo de adicionar conta)
+
+Modal deixa claro que só o username é salvo e a senha nunca entra no
+app; depois de salvar, opção imediata de abrir o login oficial ou
+copiar o username. Card ganhou "Copiar username", "Login oficial" e
+"Jogar" (página inicial oficial), com destaque pra conta ativa deste
+PC e oferta de marcar a conta como ativa ao abrir o login dela.
+Páginas oficiais são constantes validadas no Rust
+(`open_official_page`: só "login"/"home"); sem senha guardada, sem
+digitação automática, sem login automático. Botão "Abrir conta no
+navegador" lança Edge/Chrome (caminhos fixos, sem shell) com perfil
+separado por conta (`--profile-directory` sanitizado): loga uma vez
+na página oficial dentro do perfil e depois abre direto na conta,
+com a sessão guardada pelo próprio navegador.
+
 ## v0.4.0 (games de verdade + settings que persistem)
 
 Recomendação aplicada: a tela Games saiu do exemplo — busca por nome

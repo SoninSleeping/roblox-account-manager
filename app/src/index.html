@@ -9,7 +9,7 @@
 <body>
 <aside>
   <h1>Roblox</h1>
-  <div class="ver">Account Manager · v0.4.0</div>
+  <div class="ver">Account Manager · v0.4.1</div>
   <nav id="nav">
     <button data-view="accounts" class="active">👤&nbsp; Accounts</button>
     <button data-view="groups">👥&nbsp; Groups</button>
@@ -102,7 +102,7 @@
     </div></div>
 
     <div class="section"><h4>Sobre e privacidade</h4><div class="panel">
-      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.4.0</b>
+      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.4.1</b>
         <small>App pessoal, sem afiliação com a Roblox Corporation. Teus dados ficam só neste PC: nenhum servidor, nenhuma telemetria, nenhum cookie. A única rede é consultar as APIs públicas oficiais do Roblox pra buscar avatar/skin e display name pelo username. Sem senha do Roblox e sem cookie de sessão — login sempre na janela oficial, respeitando os Termos de Uso do Roblox.</small></div></div>
       <div class="opt"><div class="txt"><b>Portabilidade dos teus dados</b>
         <small>Exporta tudo num arquivo teu pelo backup criptografado acima e importa onde quiser. O arquivo é teu, a senha é tua, nada passa por servidor.</small></div></div>
@@ -126,11 +126,21 @@
   </select>
   <label>Notas (opcional)</label>
   <textarea id="newNotes" rows="2" maxlength="500" placeholder="Ex.: conta do evento, não mexer nos itens..."></textarea>
-  <p class="note">Sem guardar senha do Roblox e sem cookie de sessão: o login
-  continua na janela oficial, e a sessão que o próprio Roblox mantém no PC
-  é o que evita logar toda vez na conta atual.</p>
+  <p class="note">Só o username é salvo aqui. A senha nunca entra neste app:
+  cada conta abre num perfil de navegador só dela — na primeira vez tu loga
+  na página oficial do Roblox dentro daquele perfil, e depois ela abre
+  direto naquela conta. A sessão fica guardada pelo próprio navegador.</p>
   <button class="submit" id="confirmAdd">＋ Adicionar conta</button>
   <button class="cancel" data-close="modal">Cancelar</button>
+</dialog>
+
+<dialog id="addedModal">
+  <h3 id="addedTitle">Conta salva</h3>
+  <p id="addedText"></p>
+  <button class="submit" id="addedBrowser">🌐 Abrir conta no navegador</button>
+  <button class="cancel" id="addedLogin">Abrir login oficial</button>
+  <button class="cancel" id="addedCopy">Copiar username</button>
+  <button class="cancel" data-close="addedModal">Agora não</button>
 </dialog>
 
 <dialog id="importModal">

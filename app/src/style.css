@@ -132,3 +132,9 @@ dialog::backdrop{animation:view-in .2s ease both}
 dialog textarea{width:100%;background:#100e0b;border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--text);outline:none;resize:vertical;font:inherit}
 dialog input:disabled{opacity:.55}
 button:disabled{opacity:.55;cursor:wait}
+
+/* --- v0.4.1: conta ativa + ações de login oficial --- */
+.card.is-active{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent),0 8px 22px rgba(0,0,0,.3)}
+.tag.active{background:var(--accent);color:var(--accent-text);font-weight:700;border-color:var(--accent)}
+.row .icon{padding:9px 6px}
+.browser-btn{display:block;width:100%;margin-bottom:8px;font-weight:600;color:var(--text)}
