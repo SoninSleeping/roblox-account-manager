@@ -1,6 +1,6 @@
 [package]
 name = "roblox-account-manager"
-version = "0.2.0"
+version = "0.2.1"
 description = "Organizador local de contas de Roblox (Tauri + Rust)"
 edition = "2021"
 
@@ -18,10 +18,17 @@ serde_json = "1"
 # Leitura de processos (RAM/CPU do cliente oficial rodando no PC).
 sysinfo = "0.33"
 # HTTP leve (rustls) só pras APIs públicas oficiais do Roblox
-# (username -> id/avatar). Hosts fixos no código.
-ureq = { version = "2", features = ["json"] }
+# (username -> id/avatar). Hosts https fixos no código, timeout 10s.
+# Blueprint pede TLS estrito: ureq+rustls com URLs https hardcoded
+# equivale ao https_only e mantém o binário menor que reqwest.
+ureq = { version = "2", default-features = false, features = ["json", "tls"] }
+# Parser oficial de URL pra whitelist (avatar CDN + abrir Roblox).
+url = "2"
 # Backup criptografado: Argon2id + XChaCha20-Poly1305.
 argon2 = "0.5"
 chacha20poly1305 = "0.10"
-rand = "0.8"
+# CSPRNG direto do sistema (salt/nonce), sem a crate rand inteira.
+getrandom = "0.2"
+# Apagar senha/chave/plaintext da RAM após o uso.
+zeroize = "1"
 base64 = "0.22"

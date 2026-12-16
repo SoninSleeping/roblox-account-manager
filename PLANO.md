@@ -147,3 +147,15 @@ NSIS preparado (workflow ainda gera só o .exe com --no-bundle;
 trocar a linha do workflow gera o instalador). Limites de sempre
 mantidos: sem multi-instância, cookie/senha, login automático ou
 cap de RAM.
+
+## v0.2.1 (2026-12-15) — auditoria + hardening
+
+Blueprint de segurança do Kaio salvo em
+`docs/SEGURANCA-BLUEPRINT.md` como regra permanente. Auditoria
+estilo hacker ético em `docs/AUDITORIA-2026-12-15.md`: frontend sem
+innerHTML/style inline (CSP sem unsafe-inline), whitelist de URLs
+com crate `url`, zeroize no backup (formato v2 com parâmetros
+Argon2id gravados, v1 compatível), cache/cooldown de avatar,
+processo oficial por nome exato, erros genéricos, limites anti-DoS,
+lockfiles versionados. Skills novas do catálogo consultadas:
+security-pro-dev e sast-dast-pro.

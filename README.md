@@ -38,6 +38,18 @@ Suba esta pasta para um repositório e rode manualmente o workflow
 workflow está em `.github/workflows/build-windows.yml` e compila
 sem instalador por enquanto (`--no-bundle`).
 
+## v0.2.1 (auditoria de segurança)
+
+Hardening seguindo `docs/SEGURANCA-BLUEPRINT.md`; relatório completo
+em `docs/AUDITORIA-2026-12-15.md`. Resumo: frontend sem
+`innerHTML`/style inline e CSP sem `unsafe-inline`, whitelist de
+URLs com parser oficial, `zeroize` em senha/chave/plaintext do
+backup (formato v2 com parâmetros Argon2id gravados, backups v1
+continuam abrindo), cache/cooldown de avatar com tratamento de
+HTTP 429, fechar/monitorar só o executável oficial exato, erros
+genéricos sem dados sensíveis, limites anti-DoS e lockfiles
+versionados.
+
 ## v0.2.0
 
 - Avatar/skin real no card (APIs públicas oficiais do Roblox),

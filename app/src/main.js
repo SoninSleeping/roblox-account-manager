@@ -1,4 +1,6 @@
-// Frontend do organizador (v0.2.0).
+// Frontend do organizador (v0.2.1).
+// Blueprint de segurança: renderização só com createElement/
+// textContent/setAttribute — nenhuma inserção de HTML com dados dinâmicos.
 // No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
 // No navegador (protótipo), cai pra localStorage com contas fictícias.
 import { invoke } from "@tauri-apps/api/core";
@@ -23,11 +25,6 @@ let toastTimer = null;
 
 function daysAgo(n) {
   return new Date(Date.now() - n * 86400000).toISOString();
-}
-function esc(v) {
-  return String(v ?? "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  }[c]));
 }
 function toast(msg, isError = false) {
   const t = document.getElementById("toast");
@@ -101,12 +98,43 @@ async function persist() {
 // ------------------------------------------------------------------
 // Render
 // ------------------------------------------------------------------
-function avatarHtml(a, i) {
-  const dot = a.running ? '<span class="dot" title="Rodando neste PC"></span>' : "";
+// Helpers de DOM (blueprint: nunca inserir HTML com dados dinâmicos).
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text != null) node.textContent = text;
+  return node;
+}
+function actionButton(className, label, action, name, title) {
+  const btn = el("button", className, label);
+  btn.dataset.action = action;
+  btn.dataset.name = name;
+  if (title) btn.title = title;
+  return btn;
+}
+function avatarEl(a, i) {
+  const box = el("div", "avatar");
+  const initial = (a.name[0] || "?").toUpperCase();
   if (validAvatar(a.avatarUrl)) {
-    return `<div class="avatar"><img src="${esc(a.avatarUrl)}" alt="Avatar de ${esc(a.name)}" data-avatar-img>${dot}</div>`;
+    const img = document.createElement("img");
+    img.setAttribute("src", a.avatarUrl);
+    img.setAttribute("alt", "Avatar de " + a.name);
+    img.addEventListener("error", () => {
+      img.remove();
+      box.style.background = colors[0];
+      box.prepend(document.createTextNode(initial));
+    });
+    box.appendChild(img);
+  } else {
+    box.style.background = colors[i % colors.length];
+    box.appendChild(document.createTextNode(initial));
   }
-  return `<div class="avatar" style="background:${colors[i % colors.length]}">${esc((a.name[0] || "?").toUpperCase())}${dot}</div>`;
+  if (a.running) {
+    const dot = el("span", "dot");
+    dot.title = "Rodando neste PC";
+    box.appendChild(dot);
+  }
+  return box;
 }
 function render() {
   const q = document.getElementById("search").value.toLowerCase();
@@ -120,58 +148,57 @@ function render() {
     list = [...list].sort((x, y) => (lastUsedDays(x) ?? 999) - (lastUsedDays(y) ?? 999));
   document.getElementById("count").textContent =
     accounts.length + " contas salvas" + (isTauri ? "" : " (fictícias, só protótipo)");
-  grid.innerHTML =
-    list
-      .map((a, i) => {
-        const days = lastUsedDays(a);
-        const lastTxt =
-          days === null ? "sem uso registrado"
-          : days === 0 ? "usada hoje"
-          : "último uso há " + days + "d" + (days >= 20 ? " ●" : "");
-        return `
-    <article class="card">
-      ${avatarHtml(a, i)}
-      <h3>${esc(a.displayName || a.name)}</h3>
-      <p>@${esc(a.name)} · ID ${esc(a.id)}</p>
-      <span class="tag">${esc(a.group)}${a.running ? " · rodando" : ""}</span>
-      <p>${esc(a.papel || "")}</p>
-      <p>${esc(lastTxt)}</p>
-      <div class="stats">${a.running
-        ? `<span class="chip">▦ <b>${(a.ram ?? 0).toFixed(1)} GB</b></span>
-           <span class="chip">◉ <b>${(a.cpu ?? 0).toFixed(1)}%</b> CPU</span>`
-        : `<span class="chip">fechado</span>`}</div>
-      <div class="row">
-        <button class="icon" title="Atualizar avatar/skin" data-action="refresh" data-name="${esc(a.name)}">⟳</button>
-        <button class="icon" title="Favoritar" data-action="fav" data-name="${esc(a.name)}">${a.fav ? "★" : "☆"}</button>
-        <button class="icon" title="Remover" data-action="remove" data-name="${esc(a.name)}">🗑</button>
-      </div>
-      <button class="launch" data-action="launch" data-name="${esc(a.name)}">▶ Abrir Roblox</button>
-    </article>`;
-      })
-      .join("") +
-    `<button class="add" data-action="add"><b>＋</b>Add account</button>`;
-  // Se a imagem do avatar falhar, volta pra inicial do nome.
-  grid.querySelectorAll("[data-avatar-img]").forEach((img) => {
-    img.addEventListener("error", () => {
-      const box = img.parentElement;
-      box.style.background = colors[0];
-      box.textContent = (img.alt.replace("Avatar de ", "")[0] || "?").toUpperCase();
-    });
+  const cards = list.map((a, i) => {
+    const days = lastUsedDays(a);
+    const lastTxt =
+      days === null ? "sem uso registrado"
+      : days === 0 ? "usada hoje"
+      : "último uso há " + days + "d" + (days >= 20 ? " ●" : "");
+    const card = el("article", "card");
+    card.appendChild(avatarEl(a, i));
+    card.appendChild(el("h3", null, a.displayName || a.name));
+    card.appendChild(el("p", null, "@" + a.name + " · ID " + a.id));
+    card.appendChild(el("span", "tag", a.group + (a.running ? " · rodando" : "")));
+    card.appendChild(el("p", null, a.papel || ""));
+    card.appendChild(el("p", null, lastTxt));
+    const stats = el("div", "stats");
+    if (a.running) {
+      const ram = el("span", "chip");
+      ram.append("▦ ", el("b", null, (a.ram ?? 0).toFixed(1) + " GB"));
+      const cpu = el("span", "chip");
+      cpu.append("◉ ", el("b", null, (a.cpu ?? 0).toFixed(1) + "%"), " CPU");
+      stats.append(ram, cpu);
+    } else {
+      stats.appendChild(el("span", "chip", "fechado"));
+    }
+    card.appendChild(stats);
+    const row = el("div", "row");
+    row.append(
+      actionButton("icon", "⟳", "refresh", a.name, "Atualizar avatar/skin"),
+      actionButton("icon", a.fav ? "★" : "☆", "fav", a.name, "Favoritar"),
+      actionButton("icon", "🗑", "remove", a.name, "Remover")
+    );
+    card.appendChild(row);
+    card.appendChild(actionButton("launch", "▶ Abrir Roblox", "launch", a.name));
+    return card;
   });
+  const add = actionButton("add", null, "add", "");
+  add.append(el("b", null, "＋"), document.createTextNode("Add account"));
+  grid.replaceChildren(...cards, add);
 }
 function renderGroups() {
   const groups = [...new Set(accounts.map((a) => a.group))];
-  document.getElementById("groupGrid").innerHTML = groups
-    .map(
-      (g, i) => `
-    <article class="card">
-      <div class="avatar" style="background:${colors[i % colors.length]}">${esc((g[0] || "?").toUpperCase())}</div>
-      <h3>${esc(g)}</h3>
-      <p>${accounts.filter((a) => a.group === g).length} conta(s)</p>
-      <button class="launch" data-action="filter-group" data-name="${esc(g)}">Ver contas</button>
-    </article>`
-    )
-    .join("");
+  const cards = groups.map((g, i) => {
+    const card = el("article", "card");
+    const box = el("div", "avatar", (g[0] || "?").toUpperCase());
+    box.style.background = colors[i % colors.length];
+    card.appendChild(box);
+    card.appendChild(el("h3", null, g));
+    card.appendChild(el("p", null, accounts.filter((a) => a.group === g).length + " conta(s)"));
+    card.appendChild(actionButton("launch", "Ver contas", "filter-group", g));
+    return card;
+  });
+  document.getElementById("groupGrid").replaceChildren(...cards);
 }
 const games = [
   { name: "Jogo favorito (exemplo)", placeId: "0000000001", kind: "★ favorito" },
@@ -182,24 +209,22 @@ const servers = [
   { id: "srv-b2", players: 7, max: 12, ping: 58 },
   { id: "srv-c3", players: 11, max: 12, ping: 73 },
 ];
+function optRow(title, sub, btnLabel, btnName) {
+  const row = el("div", "opt");
+  const txt = el("div", "txt");
+  txt.append(el("b", null, title), el("small", null, sub));
+  row.append(txt, actionButton("icon game-enter", btnLabel, "soon", btnName));
+  return row;
+}
 function renderGames() {
-  document.getElementById("gameList").innerHTML = games
-    .map(
-      (g) => `
-    <div class="opt"><div class="txt"><b>${esc(g.name)}</b>
-      <small>${esc(g.kind)} · PlaceId ${esc(g.placeId)}</small></div>
-      <button class="icon" style="flex:0 0 auto;padding:8px 14px" data-action="soon" data-name="abriria o Roblox oficial neste jogo">▶ Entrar</button></div>`
-    )
-    .join("");
-  document.getElementById("serverList").innerHTML = [...servers]
-    .sort((a, b) => a.players - b.players)
-    .map(
-      (sv) => `
-    <div class="opt"><div class="txt"><b>${esc(sv.id)}</b>
-      <small>${sv.players}/${sv.max} jogadores · ping ${sv.ping} ms</small></div>
-      <button class="icon" style="flex:0 0 auto;padding:8px 14px" data-action="soon" data-name="entraria neste servidor pelo link oficial">▶ Entrar</button></div>`
-    )
-    .join("");
+  document.getElementById("gameList").replaceChildren(
+    ...games.map((g) => optRow(g.name, g.kind + " · PlaceId " + g.placeId, "▶ Entrar", "abriria o Roblox oficial neste jogo"))
+  );
+  document.getElementById("serverList").replaceChildren(
+    ...[...servers]
+      .sort((a, b) => a.players - b.players)
+      .map((sv) => optRow(sv.id, sv.players + "/" + sv.max + " jogadores · ping " + sv.ping + " ms", "▶ Entrar", "entraria neste servidor pelo link oficial"))
+  );
 }
 
 // ------------------------------------------------------------------
@@ -213,8 +238,11 @@ async function resolveInto(a) {
   if (r.avatar_url) a.avatarUrl = r.avatar_url;
   return r;
 }
+const refreshing = new Set();
 async function refreshAvatar(a, silent = false) {
   if (!isTauri) return toast("Avatar real só no app instalado");
+  if (refreshing.has(a.name)) return false;
+  refreshing.add(a.name);
   try {
     await resolveInto(a);
     await persist();
@@ -224,6 +252,8 @@ async function refreshAvatar(a, silent = false) {
   } catch (e) {
     if (!silent) toast("Não consegui buscar o avatar: " + errText(e), true);
     return false;
+  } finally {
+    refreshing.delete(a.name);
   }
 }
 async function launch(a) {
@@ -289,9 +319,16 @@ document.addEventListener("click", async (ev) => {
 document.getElementById("refreshAvatars").onclick = async () => {
   if (!isTauri) return toast("Avatar real só no app instalado");
   if (!accounts.length) return toast("Nenhuma conta pra atualizar");
+  const btn = document.getElementById("refreshAvatars");
+  btn.disabled = true;
   toast("Buscando avatares…");
   let ok = 0;
-  for (const a of accounts) if (await refreshAvatar(a, true)) ok++;
+  // Sequencial com pausa: não martelar a API pública (evita HTTP 429).
+  for (const a of accounts) {
+    if (await refreshAvatar(a, true)) ok++;
+    await new Promise((r) => setTimeout(r, 450));
+  }
+  btn.disabled = false;
   render();
   toast(`Avatares atualizados: ${ok}/${accounts.length}`, ok === 0);
 };
@@ -351,6 +388,9 @@ function askPassword(title, hint, withConfirm) {
   document.getElementById("passwordInput").focus();
   return new Promise((resolve) => {
     passwordResolve = (value) => {
+      // Não deixar a senha parada no DOM depois do uso.
+      document.getElementById("passwordInput").value = "";
+      document.getElementById("passwordConfirm").value = "";
       modal.close();
       resolve(value);
     };
@@ -469,7 +509,7 @@ async function boot() {
         }
         render();
       } catch (e) {
-        console.warn("stats indisponível", e);
+        /* monitoramento indisponível neste ciclo */
       }
     };
     poll();
