@@ -1,4 +1,4 @@
-// Backend Rust do gerenciador (v0.6.0).
+// Backend Rust do gerenciador (v0.6.1).
 // Regras permanentes: docs/SEGURANCA-BLUEPRINT.md (fronteira de
 // confiança, zero trust nos inputs, whitelist de URLs, zeroize).
 //
@@ -13,11 +13,12 @@ mod multi_instance;
 use logic::{
     account_profile_rel_path, browser_destination, browser_profile_dir, decrypt_backup,
     encrypt_backup, filter_servers, is_roblox_player, is_wipe_file_name, official_page_url,
-    parse_accounts, parse_place_id, parse_state, parse_vip_link, sanitize_api_text,
-    sanitize_created, valid_avatar_url, valid_game_instance_id, valid_link_code, valid_username,
-    validate_accounts, validate_browser_choice, validate_open_url, validate_search_query,
-    validate_state, Account, AppState, BackupContents, GameEntry, GamePlaying, ResolvedAccount,
-    ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT, WIPE_FILE_NAMES,
+    parse_accounts, parse_place_id, parse_state, parse_trending_games, parse_vip_link,
+    sanitize_api_text, sanitize_created, valid_avatar_url, valid_game_instance_id, valid_link_code,
+    valid_username, validate_accounts, validate_browser_choice, validate_open_url,
+    validate_search_query, validate_state, Account, AppState, BackupContents, GameEntry,
+    GamePlaying, ResolvedAccount, ServerEntry, MAX_ACCOUNTS_FILE_BYTES, USER_AGENT,
+    WIPE_FILE_NAMES,
 };
 use serde::Serialize;
 use std::io::Write as _;
@@ -29,7 +30,7 @@ use sysinfo::{ProcessesToUpdate, System};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Manager, WindowEvent,
+    Manager, PhysicalPosition, PhysicalSize, WindowEvent,
 };
 use zeroize::Zeroizing;
 
@@ -157,7 +158,19 @@ fn load_state(app: tauri::AppHandle) -> Result<AppState, String> {
 }
 
 #[tauri::command]
-fn save_state(app: tauri::AppHandle, state: AppState) -> Result<AppState, String> {
+fn save_state(app: tauri::AppHandle, mut state: AppState) -> Result<AppState, String> {
+    // Geometria da janela: o valor em disco (gravado pelo handler
+    // de resize/move) vence o que o frontend mandou, pra um save
+    // de preferência não reverter o tamanho/posição lembrados.
+    if let Ok(raw) = std::fs::read_to_string(state_file(&app)?) {
+        if let Ok(disk) = parse_state(&raw) {
+            state.settings.window_width = disk.settings.window_width;
+            state.settings.window_height = disk.settings.window_height;
+            state.settings.window_x = disk.settings.window_x;
+            state.settings.window_y = disk.settings.window_y;
+            state.settings.window_maximized = disk.settings.window_maximized;
+        }
+    }
     let state = validate_state(state)?;
     let raw = serde_json::to_string_pretty(&state)
         .map_err(|_| "não consegui preparar as preferências".to_string())?;
@@ -1076,6 +1089,32 @@ fn search_games_blocking(query: String) -> Result<Vec<GameEntry>, String> {
     Ok(games)
 }
 
+/// "Em alta agora": jogos populares da explore-api pública
+/// oficial (mesma lista "Top Trending" do site, sem login).
+/// Host fixo, cooldown e 429 tratado via get_json; o parse
+/// seguro fica em logic::parse_trending_games (testado).
+#[tauri::command]
+async fn trending_games() -> Result<Vec<GameEntry>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let agent = http_agent();
+        let v = get_json(
+            &agent,
+            "https://apis.roblox.com/explore-api/v1/get-sorts?sessionId=00000000-0000-0000-0000-000000000001&device=computer&country=all",
+        )?;
+        let mut games = parse_trending_games(&v);
+        let ids: Vec<u64> = games.iter().filter_map(|g| g.universe_id).collect();
+        let icons = game_icons(&agent, &ids);
+        for g in &mut games {
+            if let Some(u) = g.universe_id {
+                g.icon_url = icons.get(&u).cloned();
+            }
+        }
+        Ok(games)
+    })
+    .await
+    .map_err(|_| "tarefa interrompida".to_string())?
+}
+
 #[tauri::command]
 async fn list_servers(place_id: String) -> Result<Vec<ServerEntry>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -1278,6 +1317,49 @@ async fn import_backup(password: String, content: String) -> Result<BackupConten
 // Janela + bandeja (tray)
 // ------------------------------------------------------------------
 
+// ------------------------------------------------------------------
+// Geometria da janela lembrada (settings próprias, validadas)
+// ------------------------------------------------------------------
+
+static LAST_GEOMETRY_SAVE: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Grava tamanho/posição/maximizada no app-state.json (só esses
+/// campos; o resto do estado em disco é preservado). Throttle de
+/// 1s pros eventos de resize/move; `force` grava na hora (fechar).
+fn persist_window_geometry(app: &tauri::AppHandle, window: &tauri::WebviewWindow, force: bool) {
+    if !force {
+        if let Ok(mut last) = LAST_GEOMETRY_SAVE.lock() {
+            if last.is_some_and(|at| at.elapsed() < Duration::from_secs(1)) {
+                return;
+            }
+            *last = Some(Instant::now());
+        }
+    }
+    let (Ok(size), Ok(pos)) = (window.outer_size(), window.outer_position()) else {
+        return;
+    };
+    let maximized = window.is_maximized().unwrap_or(false);
+    let Ok(file) = state_file(app) else { return };
+    let mut state = std::fs::read_to_string(&file)
+        .ok()
+        .and_then(|raw| parse_state(&raw).ok())
+        .unwrap_or_default();
+    // Maximizada: mantém o tamanho "normal" anterior guardado;
+    // só a flag muda (restaurar volta pro tamanho de antes).
+    if !maximized {
+        state.settings.window_width = Some(size.width);
+        state.settings.window_height = Some(size.height);
+        state.settings.window_x = Some(pos.x);
+        state.settings.window_y = Some(pos.y);
+    }
+    state.settings.window_maximized = maximized;
+    if let Ok(state) = validate_state(state) {
+        if let Ok(raw) = serde_json::to_string_pretty(&state) {
+            let _ = write_atomic(&file, &raw);
+        }
+    }
+}
+
 fn show_main(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
@@ -1291,12 +1373,27 @@ pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
             // Preferência salva manda: fechar pra bandeja ou sair.
-            let _ = load_state(app.handle().clone());
+            let saved = load_state(app.handle().clone()).ok();
             if let Some(window) = app.get_webview_window("main") {
+                // Janela lembrada: tamanho/posição/maximizada da
+                // última abertura (validados em logic.rs).
+                if let Some(st) = &saved {
+                    let s = &st.settings;
+                    if let (Some(w), Some(h)) = (s.window_width, s.window_height) {
+                        let _ = window.set_size(PhysicalSize::new(w, h));
+                    }
+                    if let (Some(x), Some(y)) = (s.window_x, s.window_y) {
+                        let _ = window.set_position(PhysicalPosition::new(x, y));
+                    }
+                    if s.window_maximized {
+                        let _ = window.maximize();
+                    }
+                }
                 let win = window.clone();
                 let handle = app.handle().clone();
-                window.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
+                window.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
+                        persist_window_geometry(&handle, &win, true);
                         if CLOSE_TO_TRAY.load(Ordering::Relaxed) {
                             api.prevent_close();
                             let _ = win.hide();
@@ -1304,6 +1401,10 @@ pub fn run() {
                             handle.exit(0);
                         }
                     }
+                    WindowEvent::Resized(_) | WindowEvent::Moved(_) => {
+                        persist_window_geometry(&handle, &win, false);
+                    }
+                    _ => {}
                 });
             }
 
@@ -1354,6 +1455,7 @@ pub fn run() {
             join_vip_link,
             open_link,
             search_games,
+            trending_games,
             list_servers,
             refresh_games_playing,
             account_favorite_games,

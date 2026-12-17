@@ -1,4 +1,4 @@
-// Frontend do organizador (v0.6.0).
+// Frontend do organizador (v0.6.1).
 // Blueprint de segurança: renderização só com createElement/
 // textContent/setAttribute — nenhuma inserção de HTML com dados dinâmicos.
 // No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
@@ -16,7 +16,7 @@ let accounts = isTauri
       { name: "alt_de_teste", id: "000000002", group: "Alt", running: false, papel: "AFK · celular", lastUsed: daysAgo(3) },
       { name: "storage_itens", id: "000000003", group: "Storage", running: false, papel: "Storage", lastUsed: daysAgo(24) },
     ];
-let settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto", compact: false };
+let settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto", compact: false, windowWidth: null, windowHeight: null, windowX: null, windowY: null, windowMaximized: false };
 let lastAccount = null; // username da última conta aberta pelo perfil
 let profileDirs = {}; // username -> pasta do perfil existe? (só existência, via Rust)
 let profileInfo = {}; // username -> {exists, sizeBytes} (só metadados, via Rust)
@@ -24,6 +24,9 @@ const favoritesCache = {}; // username -> {available, games} (API pública, sess
 let groups = [...DEFAULT_GROUPS];
 let games = []; // {placeId, universeId, name, iconUrl, favorite, lastPlayed, playing}
 let searchResults = [];
+let trendingGames = []; // "Em alta agora" (API pública, sessão atual)
+let trendingLoaded = false;
+const quickFilter = { group: "", role: "", profile: "" }; // chips de filtro rápido
 let servers = [];
 let serverGame = null;
 let editingName = null;
@@ -133,6 +136,11 @@ function stateToBackend() {
       poll_secs: settings.pollSecs, ram_alert_gb: settings.ramAlertGb,
       close_to_tray: settings.closeToTray, browser: settings.browser,
       compact: !!settings.compact,
+      window_width: settings.windowWidth ?? null,
+      window_height: settings.windowHeight ?? null,
+      window_x: settings.windowX ?? null,
+      window_y: settings.windowY ?? null,
+      window_maximized: !!settings.windowMaximized,
     },
     last_account: lastAccount,
     groups,
@@ -151,6 +159,9 @@ function stateFromBackend(st) {
     closeToTray: s.close_to_tray !== false,
     browser: ["edge", "chrome"].includes(s.browser) ? s.browser : "auto",
     compact: !!s.compact,
+    windowWidth: s.window_width ?? null, windowHeight: s.window_height ?? null,
+    windowX: s.window_x ?? null, windowY: s.window_y ?? null,
+    windowMaximized: !!s.window_maximized,
   };
   lastAccount = st.last_account ?? null;
   groups = st.groups?.length ? st.groups : [...DEFAULT_GROUPS];
@@ -239,6 +250,9 @@ function render(animate = false) {
   const g = document.getElementById("groupFilter").value;
   let list = accounts.filter((a) =>
     (!g || a.group === g) &&
+    (!quickFilter.role || (a.papel || "") === quickFilter.role) &&
+    (!quickFilter.profile ||
+      (quickFilter.profile === "ready" ? !!a.profileReady : !a.profileReady)) &&
     [a.name, a.displayName || "", a.group, a.notes || ""]
       .some((f) => f.toLowerCase().includes(q)));
   const sort = document.getElementById("sortBy").value;
@@ -310,7 +324,9 @@ function render(animate = false) {
       actionButton("icon", "⟳", "refresh", a.name, "Atualizar avatar/skin de " + a.name),
       actionButton("icon", "✎", "edit", a.name, "Editar " + a.name),
       actionButton("icon", a.fav ? "★" : "☆", "fav", a.name, "Favoritar " + a.name),
-      actionButton("icon", "🗑", "remove", a.name, "Remover " + a.name)
+      actionButton("icon", "🗑", "remove", a.name, "Remover " + a.name),
+      actionButton("icon", "ⓘ Detalhes", "detail", a.name,
+        "Ver saúde, histórico, perfil e ações de " + a.name + " num painel só")
     );
     card.appendChild(row);
     const row2 = el("div", "row");
@@ -460,6 +476,130 @@ grid.addEventListener("dragend", () => {
   for (const c of grid.querySelectorAll(".dragging,.drag-over"))
     c.classList.remove("dragging", "drag-over");
 });
+// Filtros rápidos (chips): grupo, papel e perfil pronto/pendente,
+// combinando com a busca e com o select de grupo.
+const ROLE_FILTERS = ["Jogando · este PC", "AFK · celular", "AFK · outro aparelho", "Storage", "Reserva"];
+function renderFilterChips() {
+  const box = document.getElementById("filterChips");
+  if (!box) return;
+  const chip = (label, active, apply) => {
+    const b = el("button", "filter-chip" + (active ? " on" : ""), label);
+    b.setAttribute("aria-pressed", String(active));
+    b.onclick = () => { apply(); renderFilterChips(); render(); };
+    return b;
+  };
+  const groupNow = document.getElementById("groupFilter").value;
+  const chips = [
+    chip("Todas", !groupNow && !quickFilter.role && !quickFilter.profile, () => {
+      document.getElementById("groupFilter").value = "";
+      quickFilter.role = ""; quickFilter.profile = "";
+    }),
+    ...groups.map((g) => chip("👥 " + g, groupNow === g, () => {
+      document.getElementById("groupFilter").value = groupNow === g ? "" : g;
+    })),
+    ...ROLE_FILTERS.map((r) => chip(r, quickFilter.role === r, () => {
+      quickFilter.role = quickFilter.role === r ? "" : r;
+    })),
+    chip("🟢 perfil pronto", quickFilter.profile === "ready", () => {
+      quickFilter.profile = quickFilter.profile === "ready" ? "" : "ready";
+    }),
+    chip("⚪ login pendente", quickFilter.profile === "pending", () => {
+      quickFilter.profile = quickFilter.profile === "pending" ? "" : "pending";
+    }),
+  ];
+  box.replaceChildren(...chips);
+}
+// Painel consolidado da conta: saúde pública, histórico local,
+// favoritos públicos, perfil e ações — sem poluir o card.
+function openAccountDetail(a) {
+  document.getElementById("detailTitle").textContent = "Detalhes da conta";
+  const body = document.getElementById("detailBody");
+  const head = el("div", "detail-head");
+  const idx = Math.max(0, accounts.indexOf(a));
+  head.appendChild(avatarEl(a, idx));
+  const headTxt = el("div");
+  headTxt.append(el("h4", null, a.displayName || a.name),
+    el("p", null, "@" + a.name + " · ID " + a.id),
+    el("p", null, [a.group, a.papel].filter(Boolean).join(" · ")));
+  head.appendChild(headTxt);
+  const section = (title, rows) => {
+    const sec = el("div", "detail-section");
+    sec.appendChild(el("h5", null, title));
+    const panel = el("div", "panel");
+    for (const [b, small] of rows) {
+      const row = el("div", "opt");
+      const txt = el("div", "txt");
+      txt.append(el("b", null, b));
+      if (small) txt.appendChild(el("small", null, small));
+      row.appendChild(txt);
+      panel.appendChild(row);
+    }
+    sec.appendChild(panel);
+    return sec;
+  };
+  const days = lastUsedDays(a);
+  const health = [
+    [a.banned ? "⚠ Banida/desativada (API pública)" : "Sem marca de ban na API pública",
+     "Avisos/punições de verdade só na página oficial de status, dentro do perfil dela."],
+    ["Conta criada", fmtCreated(a.created)?.replace("desde ", "") || "atualiza a conta (⟳) pra buscar"],
+    ["Amigos / seguidores públicos",
+     [a.friendsCount != null ? fmtCount(a.friendsCount) + " amigos" : null,
+      a.followersCount != null ? fmtCount(a.followersCount) + " seguidores" : null]
+       .filter(Boolean).join(" · ") || "atualiza a conta (⟳) pra buscar"],
+    ["Último uso neste app",
+     days === null ? "sem uso registrado" : days === 0 ? "hoje" : "há " + days + " dia(s)"],
+  ];
+  const history = [...(a.playHistory || [])];
+  const most = history.length ? [...history].sort((x, y) => y.count - x.count)[0] : null;
+  const recents = [...history]
+    .sort((x, y) => (y.lastPlayed || "").localeCompare(x.lastPlayed || ""))
+    .slice(0, 5);
+  const historyRows = history.length
+    ? [["🏆 Mais jogado neste app", most.name + " · " + most.count + "×"],
+       ["Recentes neste app", recents.map((h) => h.name).join(" · ")]]
+    : [["Histórico local vazio", "Joga pelo perfil dela (▶ Jogar nesta conta) que o histórico aparece aqui."]];
+  const favs = favoritesCache[a.name];
+  const favRows = [[
+    favs ? (favs.available
+      ? "⭐ " + favs.games.length + " favorito(s) público(s)"
+      : "Favoritos públicos indisponíveis nesta conta")
+    : "Favoritos públicos ainda não consultados",
+    favs?.available && favs.games.length
+      ? favs.games.slice(0, 5).map((g) => g.name).join(" · ")
+      : "Lista pública da conta, sem login; privacidade bloqueando = indisponível, sem contorno.",
+  ]];
+  const info = profileInfo[a.name];
+  const profileRows = [
+    [a.profileReady ? "🟢 Perfil pronto (tu marcou o login)"
+      : profileDirs[a.name] ? "🟡 Perfil criado — confirma o login"
+      : "⚪ Primeiro login pendente",
+     "A sessão fica no navegador; o app nunca lê cookie/sessão."],
+    ["Tamanho do perfil no disco",
+     info?.exists ? fmtBytes(info.sizeBytes) : "perfil ainda não criado neste navegador"],
+    ["Navegador dos perfis",
+     { auto: "Automático (Edge, depois Chrome)", edge: "Microsoft Edge", chrome: "Google Chrome" }[settings.browser]],
+  ];
+  const actions = el("div", "detail-actions");
+  actions.append(
+    actionButton("icon", "▶ Jogar nesta conta", "launch", a.name),
+    actionButton("icon", "🔑 Autenticar", "auth", a.name),
+    actionButton("icon", "🌐 Abrir perfil", "browser", a.name),
+    actionButton("icon", "⟳ Atualizar saúde", "refresh", a.name),
+    actionButton("icon", "⭐ Favoritos públicos", "fav-public", a.name),
+    actionButton("icon", "🛡 Status da conta", "acct-status", a.name),
+    actionButton("icon", "⚙ Configurações", "acct-settings", a.name),
+    actionButton("icon", "🔒 Segurança", "acct-security", a.name),
+    actionButton("icon", "✎ Editar", "edit", a.name)
+  );
+  const actSec = el("div", "detail-section");
+  actSec.append(el("h5", null, "Ações"), actions);
+  body.replaceChildren(head,
+    section("Saúde pública", health),
+    section("Jogos desta conta", [...historyRows, ...favRows]),
+    section("Perfil no navegador", profileRows),
+    actSec);
+  openModal("detailModal");
+}
 function fillGroupSelects() {
   const filter = document.getElementById("groupFilter");
   const current = filter.value;
@@ -497,6 +637,7 @@ function renderGroups() {
     return card;
   });
   document.getElementById("groupGrid").replaceChildren(...cards);
+  renderFilterChips();
 }
 
 // ------------------------------------------------------------------
@@ -542,6 +683,13 @@ function renderGames() {
                 ...recents.map((g) => gameRow(g, "recente"))];
   document.getElementById("gameList").replaceChildren(
     ...(list.length ? list : [el("div", "opt empty", "Nenhum jogo salvo ainda — busca um jogo acima e entra ou favorita.")]));
+  const trendingBox = document.getElementById("trendingList");
+  if (trendingBox) trendingBox.replaceChildren(
+    ...(trendingGames.length
+      ? trendingGames.map((g) => gameRow(g, "🔥 em alta"))
+      : [el("div", "opt empty", trendingLoaded
+          ? "A lista pública não voltou agora — tenta ⟳ Atualizar."
+          : "Carregando os jogos em alta…")]));
   document.getElementById("searchResults").replaceChildren(
     ...(searchResults.length
       ? searchResults.map((g) => gameRow(g, ""))
@@ -616,6 +764,29 @@ async function searchGame() {
   } finally {
     btn.disabled = false;
     btn.textContent = "Buscar";
+  }
+}
+async function loadTrending() {
+  if (!isTauri) {
+    trendingLoaded = true;
+    renderGames();
+    return;
+  }
+  const btn = document.getElementById("refreshTrending");
+  if (btn) { btn.disabled = true; btn.textContent = "Buscando…"; }
+  try {
+    trendingGames = (await invoke("trending_games")).map((g) => ({
+      placeId: g.place_id, universeId: g.universe_id, name: g.name,
+      iconUrl: g.icon_url, favorite: false, lastPlayed: null, playing: g.playing,
+    }));
+    trendingLoaded = true;
+    renderGames();
+  } catch (e) {
+    trendingLoaded = true;
+    renderGames();
+    toast("Em alta indisponível agora: " + errText(e), true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "⟳ Atualizar"; }
   }
 }
 async function playGame(g, serverId = null) {
@@ -951,10 +1122,16 @@ function openAccountModal(a = null, ev = null) {
 document.addEventListener("click", async (ev) => {
   const btn = ev.target.closest("[data-action]");
   if (btn) {
+    // Ação a partir do painel de detalhes fecha o painel antes
+    // (outro modal/página vai abrir por cima).
+    if (btn.closest("#detailModal") &&
+        ["launch", "auth", "browser", "fav-public", "acct-status",
+         "acct-settings", "acct-security", "edit"].includes(btn.dataset.action))
+      document.getElementById("detailModal").close();
     const { action, name } = btn.dataset;
     const a = accounts.find((x) => x.name === name);
     const placeId = Number(name);
-    const game = [...searchResults, ...games].find((g) => g.placeId === placeId);
+    const game = [...searchResults, ...trendingGames, ...games].find((g) => g.placeId === placeId);
     if (action === "add") openAccountModal(null, ev);
     else if (action === "edit" && a) openAccountModal(a, ev);
     else if (action === "filter-group") {
@@ -991,7 +1168,8 @@ document.addEventListener("click", async (ev) => {
     } else if (a && action === "refresh") {
       btn.textContent = "…";
       await refreshAvatar(a);
-    } else if (a && action === "launch") openPlayModal(a);
+    } else if (a && action === "detail") openAccountDetail(a);
+    else if (a && action === "launch") openPlayModal(a);
     else if (a && action === "fav-public") await openPublicFavorites(a);
     else if (a && action === "acct-status") await openAccountBrowser(a, "status");
     else if (a && action === "acct-settings") await openAccountBrowser(a, "settings");
@@ -1056,7 +1234,7 @@ document.addEventListener("click", async (ev) => {
       openAccountPicker(game);
     } else if (action === "pick-account") {
       const acc = accounts.find((x) => x.name === name);
-      const g = [...searchResults, ...games]
+      const g = [...searchResults, ...trendingGames, ...games]
         .find((x) => x.placeId === Number(btn.dataset.placeId));
       document.getElementById("accountPickModal").close();
       if (acc && g) await openAccountBrowser(acc, "game", g);
@@ -1218,6 +1396,7 @@ document.getElementById("closeRoblox").onclick = async () => {
   } catch (e) { toast("Não consegui fechar: " + errText(e), true); }
 };
 document.getElementById("searchGame").onclick = searchGame;
+document.getElementById("refreshTrending").onclick = loadTrending;
 document.getElementById("placeSearch").addEventListener("keydown", (e) => {
   if (e.key === "Enter") searchGame();
 });
@@ -1276,7 +1455,7 @@ document.getElementById("wipeData").onclick = async () => {
     accounts = []; games = []; groups = [...DEFAULT_GROUPS];
     lastAccount = null; profileDirs = {}; profileInfo = {};
     for (const k of Object.keys(favoritesCache)) delete favoritesCache[k];
-    settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto", compact: false };
+    settings = { accent: "#e8d5ae", showStats: true, pollSecs: 2, ramAlertGb: 3, closeToTray: true, browser: "auto", compact: false, windowWidth: null, windowHeight: null, windowX: null, windowY: null, windowMaximized: false };
     applySettings(); render(true); renderGroups(); renderGames();
     toast("Dados locais apagados");
   } catch (e) { toast("Não consegui apagar: " + errText(e), true); }
@@ -1387,7 +1566,7 @@ function applySettings() {
   document.getElementById("browserChoice").value = settings.browser;
 }
 document.getElementById("search").oninput = () => render();
-document.getElementById("groupFilter").onchange = () => render();
+document.getElementById("groupFilter").onchange = () => { renderFilterChips(); render(); };
 document.getElementById("sortBy").onchange = () => render();
 document.querySelectorAll("#nav button").forEach((b) => {
   b.onclick = () => {
@@ -1397,6 +1576,7 @@ document.querySelectorAll("#nav button").forEach((b) => {
       const section = document.getElementById("view-" + v);
       const show = b.dataset.view === v;
       section.classList.toggle("hidden", !show);
+      if (show && v === "games" && !trendingLoaded) loadTrending();
       if (show) {
         section.classList.remove("view-enter");
         void section.offsetWidth;
@@ -1489,7 +1669,7 @@ async function boot() {
     catch (e) { toast("Não consegui carregar as contas salvas: " + errText(e), true); }
     for (const a of accounts) if (!groups.includes(a.group)) groups.push(a.group);
     applySettings();
-    render(true); renderGroups(); renderGames();
+    render(true); renderGroups(); renderGames(); renderFilterChips();
     refreshProfileDirs();
     const loop = async () => {
       await pollOnce();
@@ -1504,7 +1684,7 @@ async function boot() {
       if (st) stateFromBackend(st);
     } catch {}
     applySettings();
-    render(true); renderGroups(); renderGames();
+    render(true); renderGroups(); renderGames(); renderFilterChips();
     setInterval(() => {
       const a = accounts.find((x) => x.running);
       if (!a) return;

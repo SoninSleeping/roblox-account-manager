@@ -19,7 +19,7 @@ const MAX_ACCOUNTS: usize = 500;
 pub(crate) const MAX_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const MAX_ACCOUNTS_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PASSWORD_CHARS: usize = 1024;
-pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.6.0 (organizador local de contas)";
+pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.6.1 (organizador local de contas)";
 // Argon2id dos backups novos (v2): 64 MiB, 3 iterações, 1 lane —
 // acima do mínimo OWASP (19 MiB/2). Os parâmetros vão gravados no
 // arquivo; backups v1 (default da crate) continuam abrindo.
@@ -405,6 +405,19 @@ pub struct Settings {
     /// Visão compacta/densa dos cards de conta.
     #[serde(default)]
     pub compact: bool,
+    /// Geometria da janela lembrada entre aberturas (pixels
+    /// físicos). None = ainda não salvo; usa o padrão do
+    /// tauri.conf.json. Validada em validate_settings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_width: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_height: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_y: Option<i32>,
+    #[serde(default)]
+    pub window_maximized: bool,
 }
 fn default_accent() -> String {
     "#e8d5ae".into()
@@ -431,6 +444,11 @@ impl Default for Settings {
             close_to_tray: true,
             browser: default_browser(),
             compact: false,
+            window_width: None,
+            window_height: None,
+            window_x: None,
+            window_y: None,
+            window_maximized: false,
         }
     }
 }
@@ -448,6 +466,21 @@ pub(crate) fn validate_settings(mut s: Settings) -> Result<Settings, String> {
         return Err("limite de alerta de RAM inválido".into());
     }
     s.browser = validate_browser_choice(&s.browser)?;
+    // Geometria lembrada: faixas sãs (mínimos do tauri.conf.json
+    // pra cima, teto generoso pra monitores grandes/ultrawide).
+    // Fora da faixa = descarta o valor, não quebra o boot.
+    if s.window_width.is_some_and(|w| !(900..=7680).contains(&w)) {
+        s.window_width = None;
+    }
+    if s.window_height.is_some_and(|h| !(600..=4320).contains(&h)) {
+        s.window_height = None;
+    }
+    if s.window_x.is_some_and(|x| !(-7680..=7680).contains(&x)) {
+        s.window_x = None;
+    }
+    if s.window_y.is_some_and(|y| !(-4320..=4320).contains(&y)) {
+        s.window_y = None;
+    }
     Ok(s)
 }
 
@@ -560,6 +593,63 @@ pub(crate) fn filter_servers(
         servers.sort_by_key(|s| (s.playing, s.ping));
     }
     servers
+}
+
+/// Jogos "em alta" da explore-api pública (get-sorts): pega a
+/// lista "top-trending" (ou a primeira com jogos, se o nome
+/// mudar), deduplica por PlaceId e limita a 24. Lógica pura:
+/// recebe o JSON já baixado em lib.rs (host fixo, cooldown, 429).
+/// Só IDs numéricos e texto sanitizado sobrevivem.
+pub(crate) fn parse_trending_games(v: &serde_json::Value) -> Vec<GameEntry> {
+    let sorts = match v.get("sorts").and_then(|x| x.as_array()) {
+        Some(s) => s,
+        None => return Vec::new(),
+    };
+    let pick = sorts
+        .iter()
+        .find(|s| s.get("sortId").and_then(|x| x.as_str()) == Some("top-trending"))
+        .or_else(|| {
+            sorts.iter().find(|s| {
+                s.get("games")
+                    .and_then(|g| g.as_array())
+                    .is_some_and(|g| !g.is_empty())
+            })
+        });
+    let mut out: Vec<GameEntry> = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(games) = pick.and_then(|s| s.get("games")).and_then(|g| g.as_array()) {
+        for g in games {
+            if out.len() >= 24 {
+                break;
+            }
+            let (Some(place), Some(universe)) = (
+                g.get("rootPlaceId").and_then(|x| x.as_u64()),
+                g.get("universeId").and_then(|x| x.as_u64()),
+            ) else {
+                continue;
+            };
+            if place == 0 || universe == 0 || !seen.insert(place) {
+                continue;
+            }
+            let name = sanitize_api_text(
+                g.get("name").and_then(|x| x.as_str()).unwrap_or("Jogo"),
+                120,
+            );
+            if name.is_empty() {
+                continue;
+            }
+            out.push(GameEntry {
+                place_id: place,
+                universe_id: Some(universe),
+                name,
+                icon_url: None,
+                favorite: false,
+                last_played: None,
+                playing: g.get("playerCount").and_then(|x| x.as_u64()),
+            });
+        }
+    }
+    out
 }
 
 #[derive(Serialize, Deserialize, Clone, Default)]
@@ -1350,5 +1440,66 @@ mod tests {
         assert!(!is_wipe_file_name("../accounts.json"));
         assert!(!is_wipe_file_name("outro.json"));
         assert!(!is_wipe_file_name(""));
+    }
+
+    #[test]
+    fn window_geometry_validated_and_optional() {
+        // Estado antigo sem geometria continua abrindo.
+        let st = parse_state("{}").unwrap();
+        assert!(st.settings.window_width.is_none());
+        assert!(!st.settings.window_maximized);
+        // Valores sãos sobrevivem; absurdos são descartados.
+        let st = validate_state(AppState {
+            settings: Settings {
+                window_width: Some(1400),
+                window_height: Some(900),
+                window_x: Some(-100),
+                window_y: Some(40),
+                window_maximized: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(st.settings.window_width, Some(1400));
+        assert_eq!(st.settings.window_x, Some(-100));
+        assert!(st.settings.window_maximized);
+        let st = validate_state(AppState {
+            settings: Settings {
+                window_width: Some(10),
+                window_height: Some(99999),
+                window_x: Some(99999),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(st.settings.window_width.is_none());
+        assert!(st.settings.window_height.is_none());
+        assert!(st.settings.window_x.is_none());
+    }
+
+    #[test]
+    fn trending_games_parsed_safely() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"sorts":[
+              {"sortId":"filters_v5","games":[]},
+              {"sortId":"top-trending","games":[
+                {"rootPlaceId":1818,"universeId":13058,"name":"Crossroads","playerCount":42},
+                {"rootPlaceId":1818,"universeId":13058,"name":"dup","playerCount":1},
+                {"rootPlaceId":0,"universeId":9,"name":"zero"},
+                {"rootPlaceId":292439477,"universeId":606849621,"name":"Prison Life","playerCount":9000}
+              ]}
+            ]}"#,
+        )
+        .unwrap();
+        let games = parse_trending_games(&v);
+        assert_eq!(games.len(), 2);
+        assert_eq!(games[0].place_id, 1818);
+        assert_eq!(games[0].playing, Some(42));
+        assert_eq!(games[1].name, "Prison Life");
+        // JSON inesperado vira lista vazia, nunca panic.
+        assert!(parse_trending_games(&serde_json::json!({})).is_empty());
+        assert!(parse_trending_games(&serde_json::json!({"sorts": "x"})).is_empty());
     }
 }

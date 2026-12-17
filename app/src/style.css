@@ -182,3 +182,20 @@ body.compact .icon{min-height:34px;padding:6px 4px;font-size:12px}
 body.compact .launch{padding:9px}
 body.compact .history-game,body.compact .history-game img{width:30px;height:30px}
 body.compact .add{min-height:180px}
+
+/* --- v0.6.1: filtros rápidos, detalhe da conta, em alta --- */
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.filter-chip{all:unset;cursor:pointer;border:1px solid var(--line);border-radius:999px;padding:6px 13px;font-size:12.5px;color:var(--muted);background:rgba(255,255,255,.03)}
+.filter-chip:hover{color:var(--text);border-color:var(--accent)}
+.filter-chip.on{background:var(--accent);color:var(--accent-text);font-weight:700;border-color:var(--accent)}
+.filter-chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+#detailModal{width:min(560px,94vw)}
+.detail-head{display:flex;gap:14px;align-items:center;margin-bottom:8px}
+.detail-head .avatar{margin:0;flex:0 0 auto}
+.detail-head h4{font-size:18px}
+.detail-head p{margin:2px 0}
+.detail-section{margin-top:14px}
+.detail-section>h5{font-size:11px;letter-spacing:.12em;color:var(--muted);text-transform:uppercase;margin-bottom:8px}
+.detail-section .panel{margin-bottom:8px}
+.detail-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.detail-actions .icon{flex:1 1 30%}

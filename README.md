@@ -72,6 +72,20 @@ específico/VIP) usa a sessão atual do Player, e pra conta específica
 o caminho confiável é "👤 No perfil…" (ou o Jogar do card), que
 inicia a partir do perfil autenticado.
 
+## v0.6.1 (em alta, detalhe da conta, filtros, janela lembrada)
+
+- Games ganha "🔥 Em alta agora": jogos populares da lista
+  pública oficial (Top Trending), com favoritar, servidores e
+  abrir no perfil de uma conta.
+- Card ganha "ⓘ Detalhes": painel único com saúde pública, mais
+  jogado/recentes/favoritos públicos, estado/tamanho do perfil
+  e todas as ações da conta.
+- Filtros rápidos por chips (grupo, papel, perfil
+  pronto/pendente) combinando com a busca.
+- A janela lembra tamanho, posição e maximizada entre aberturas.
+- `docs/EXTENSOES.md`: como adicionar comando, tela, setting ou
+  dado novo sem quebrar o resto (pontos de extensão do projeto).
+
 ## v0.6.0 (backup completo, saúde da conta, histórico local)
 
 - **Backup completo**: contas + grupos, jogos favoritos/recentes,

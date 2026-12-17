@@ -225,3 +225,21 @@ teto, colisão de username renomeado não apaga outra conta, grupo
 vazio rejeitado no Rust. Limites mantidos: sem senha/cookie/sessão,
 sem multi-instância, sem login automático, sem cap de RAM, sem
 presença/rastreamento.
+
+## v0.6.1 (2026-12-16)
+
+Leva sobre a base com os commits próprios do Kaio (módulo dele
+intacto, byte a byte; build segue vermelho pelos erros
+pré-existentes dentro dele — ver relatório da leva). Melhorias
+nossas, modulares: aba Games com seção "Em alta agora" (lista
+pública oficial Top Trending via explore-api, host fixo,
+cooldown/429, parse testado em logic.rs), painel de detalhes da
+conta (saúde pública, mais jogado/recentes/favoritos públicos,
+perfil e ações num modal só), filtros rápidos por chips (grupo,
+papel, perfil pronto/pendente) combinando com a busca, janela
+lembrada entre aberturas (tamanho/posição/maximizada validados
+nas settings, gravados pelo handler da janela sem o save do
+frontend reverter) e `docs/EXTENSOES.md` preparando o fluxo do
+Kaio adicionar coisas novas sem quebrar o resto. Limites
+mantidos: sem senha/cookie/sessão, sem login automático, sem
+cap de RAM, sem presença/rastreamento.
