@@ -7,26 +7,26 @@
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
-<aside>
+<aside class="app-sidebar" aria-label="Navegação principal">
   <h1>Roblox</h1>
   <div class="ver">Account Manager · v0.6.1</div>
-  <nav id="nav">
-    <button data-view="accounts" class="active">👤&nbsp; Accounts</button>
-    <button data-view="groups">👥&nbsp; Groups</button>
-    <button data-view="games">🎮&nbsp; Games</button>
-    <button data-view="options">⚙&nbsp; Options</button>
+  <nav id="nav" aria-label="Seções do aplicativo">
+    <button type="button" data-view="accounts" aria-controls="view-accounts" class="active" aria-current="page"><span aria-hidden="true">👤</span>&nbsp; Contas</button>
+    <button type="button" data-view="groups" aria-controls="view-groups"><span aria-hidden="true">👥</span>&nbsp; Grupos</button>
+    <button type="button" data-view="games" aria-controls="view-games"><span aria-hidden="true">🎮</span>&nbsp; Jogos</button>
+    <button type="button" data-view="options" aria-controls="view-options"><span aria-hidden="true">⚙</span>&nbsp; Opções</button>
   </nav>
   <div class="spacer"></div>
-  <button class="close shortcuts-btn" id="openShortcuts" title="Atalhos de teclado">⌨ Atalhos (?)</button>
-  <button class="close" id="closeRoblox">Fechar Roblox</button>
+  <button type="button" class="close shortcuts-btn" id="openShortcuts" title="Atalhos de teclado" aria-label="Abrir atalhos de teclado">⌨ Atalhos (?)</button>
+  <button type="button" class="close" id="closeRoblox">Fechar Roblox</button>
 </aside>
 
-<main>
+<main id="main-content">
   <section id="view-accounts">
-    <div class="top">
-      <h2>Accounts <small id="count"></small></h2>
+    <div class="top" role="toolbar" aria-label="Controles da lista de contas">
+      <h2>Contas <small id="count" role="status" aria-live="polite"></small></h2>
       <input class="search" id="search" placeholder="Buscar conta... (Ctrl+K)" aria-label="Buscar conta">
-      <select id="sortBy" title="Ordenar">
+      <select id="sortBy" title="Ordenar" aria-label="Ordenar contas">
         <option value="manual">Ordem manual</option>
         <option value="name">Nome</option>
         <option value="recent">Último uso</option>
@@ -36,12 +36,12 @@
       <button class="icon refresh-btn" id="refreshAvatars" title="Buscar de novo o avatar/skin de todas as contas">⟳ Avatares</button>
     </div>
     <div class="chips" id="filterChips" role="group" aria-label="Filtros rápidos de contas"></div>
-    <div id="searchGames" class="hidden"></div>
+    <div id="searchGames" class="hidden" aria-live="polite"></div>
     <div class="grid" id="grid"></div>
   </section>
 
   <section id="view-groups" class="hidden">
-    <div class="top"><h2>Groups <small>Organização local das contas</small></h2>
+    <div class="top"><h2>Grupos <small>Organização local das contas</small></h2>
       <input class="search" id="newGroupName" placeholder="Nome do grupo novo..." maxlength="40" aria-label="Nome do grupo novo">
       <button class="icon refresh-btn" id="createGroup">＋ Criar grupo</button>
     </div>
@@ -49,7 +49,7 @@
   </section>
 
   <section id="view-games" class="hidden">
-    <div class="top"><h2>Games <small>Busca, favoritos, recentes e servidores públicos</small></h2>
+    <div class="top"><h2>Jogos <small>Busca, favoritos, recentes e servidores públicos</small></h2>
       <input class="search" id="placeSearch" placeholder="Nome do jogo ou PlaceId..." aria-label="Buscar jogo por nome ou PlaceId">
       <button class="icon refresh-btn" id="searchGame">Buscar</button>
     </div>
@@ -76,7 +76,7 @@
         <label>Ping máx. <input id="serverMaxPing" type="number" min="0" max="2000" step="10" placeholder="sem limite" aria-label="Ping máximo"></label>
         <label>Jogadores de <input id="serverMinPlayers" type="number" min="0" max="200" placeholder="0" aria-label="Mínimo de jogadores"></label>
         <label>até <input id="serverMaxPlayers" type="number" min="0" max="200" placeholder="sem limite" aria-label="Máximo de jogadores"></label>
-        <span class="val" id="serverCount"></span>
+        <span class="val" id="serverCount" role="status" aria-live="polite"></span>
       </div>
       <div class="panel" id="serverList"></div></div>
     <div class="section"><h4>Servidor privado (VIP)</h4><div class="panel">
@@ -84,36 +84,36 @@
         <small>Cola o link oficial do servidor privado. Ele é validado e remontado no app, sem guardar o código.</small></div>
         <input class="search vip" id="vipLink" placeholder="https://www.roblox.com/games/..." aria-label="Link do servidor privado">
         <button class="icon game-enter" id="joinVip">▶ Entrar</button></div>
-      <div class="opt link" id="officialSettings"><div class="txt"><b>Configurações oficiais da conta</b><small>Abre a página oficial no site do Roblox.</small></div><span>›</span></div>
+      <button type="button" class="opt link" id="officialSettings"><span class="txt"><b>Configurações oficiais da conta</b><small>Abre a página oficial no site do Roblox.</small></span><span aria-hidden="true">›</span></button>
     </div></div>
   </section>
 
   <section id="view-options" class="hidden">
-    <div class="top"><h2>Options <small>Preferências salvas localmente</small></h2></div>
+    <div class="top"><h2>Opções <small>Preferências salvas localmente</small></h2></div>
 
     <div class="section"><h4>Tema</h4><div class="panel">
       <div class="opt"><div class="txt"><b>Cor de destaque</b>
         <small>Editor de tema: troca o bege dos botões e destaques.</small></div>
-        <span id="accentRow">
-          <button class="icon accent-swatch" data-accent="#e8d5ae">&nbsp;</button>
-          <button class="icon accent-swatch" data-accent="#a8c3a0">&nbsp;</button>
-          <button class="icon accent-swatch" data-accent="#9db4c8">&nbsp;</button>
-          <button class="icon accent-swatch" data-accent="#c8a2a2">&nbsp;</button>
+        <span id="accentRow" role="group" aria-label="Cor de destaque">
+          <button type="button" class="icon accent-swatch" data-accent="#e8d5ae" aria-label="Destaque bege" title="Destaque bege">&nbsp;</button>
+          <button type="button" class="icon accent-swatch" data-accent="#a8c3a0" aria-label="Destaque verde" title="Destaque verde">&nbsp;</button>
+          <button type="button" class="icon accent-swatch" data-accent="#9db4c8" aria-label="Destaque azul" title="Destaque azul">&nbsp;</button>
+          <button type="button" class="icon accent-swatch" data-accent="#c8a2a2" aria-label="Destaque rosa" title="Destaque rosa">&nbsp;</button>
         </span></div>
     </div></div>
 
     <div class="section"><h4>Aparência</h4><div class="panel">
       <div class="opt"><div class="txt"><b>Visão compacta dos cards</b>
         <small>Cards menores e mais densos pra caber mais contas na tela. Arrasta os cards (na ordem manual) pra reordenar dentro do grupo.</small></div>
-        <button class="switch" data-setting="compact" role="switch" aria-label="Visão compacta dos cards"></button></div>
-      <div class="opt link" id="openShortcutsOpt"><div class="txt"><b>Atalhos de teclado</b>
-        <small>Ctrl+K busca contas e jogos favoritos · ? abre esta lista · Esc fecha janelas.</small></div><span>›</span></div>
+        <button type="button" class="switch" data-setting="compact" role="switch" aria-label="Visão compacta dos cards" aria-checked="false"></button></div>
+      <button type="button" class="opt link" id="openShortcutsOpt"><span class="txt"><b>Atalhos de teclado</b>
+        <small>Ctrl+K busca contas e jogos favoritos · ? abre esta lista · Esc fecha janelas.</small></span><span aria-hidden="true">›</span></button>
     </div></div>
 
     <div class="section"><h4>Monitoramento</h4><div class="panel">
       <div class="opt"><div class="txt"><b>Mostrar RAM e CPU no card</b>
         <small>Quando o cliente oficial estiver rodando neste PC, o card da conta “este PC” mostra o consumo do processo em tempo real.</small></div>
-        <button class="switch on" data-setting="showStats" role="switch" aria-label="Mostrar RAM e CPU no card"></button></div>
+        <button type="button" class="switch on" data-setting="showStats" role="switch" aria-label="Mostrar RAM e CPU no card" aria-checked="true"></button></div>
       <div class="opt"><div class="txt"><b>Alertar consumo alto</b>
         <small>Avisa se o cliente passar do limite — só alerta, sem forçar fechamento.</small></div>
         <input type="range" id="ramAlert" min="1" max="8" step="0.5" value="3" aria-label="Limite de alerta de RAM"><span class="val" id="ramAlertVal">3 GB</span></div>
@@ -135,14 +135,14 @@
     <div class="section"><h4>Cliente</h4><div class="panel">
       <div class="opt"><div class="txt"><b>Bandeja do sistema (tray)</b>
         <small>Ligado: fechar a janela minimiza pra bandeja. Desligado: fechar sai do app de verdade.</small></div>
-        <button class="switch on" data-setting="closeToTray" role="switch" aria-label="Fechar pra bandeja"></button></div>
+        <button type="button" class="switch on" data-setting="closeToTray" role="switch" aria-label="Fechar pra bandeja" aria-checked="true"></button></div>
     </div></div>
 
     <div class="section"><h4>Backup criptografado</h4><div class="panel">
-      <div class="opt link" id="exportBackup"><div class="txt">
-        <b>Exportar backup completo</b><small>Contas (com histórico local de jogos), grupos, jogos favoritos/recentes e preferências, criptografado com senha tua (Argon2id + XChaCha20-Poly1305). Nunca inclui perfis de navegador nem sessões — depois de restaurar, loga de novo em cada perfil.</small></div><span>›</span></div>
-      <div class="opt link" id="importBackup"><div class="txt">
-        <b>Importar backup</b><small>Restaura contas e preferências de um backup criptografado (backup antigo, só de contas, também abre). Pede a senha e confirma antes de substituir. Perfis/sessões não vêm no backup.</small></div><span>›</span></div>
+      <button type="button" class="opt link" id="exportBackup"><span class="txt">
+        <b>Exportar backup completo</b><small>Contas (com histórico local de jogos), grupos, jogos favoritos/recentes e preferências, criptografado com senha tua (Argon2id + XChaCha20-Poly1305). Nunca inclui perfis de navegador nem sessões — depois de restaurar, loga de novo em cada perfil.</small></span><span aria-hidden="true">›</span></button>
+      <button type="button" class="opt link" id="importBackup"><span class="txt">
+        <b>Importar backup</b><small>Restaura contas e preferências de um backup criptografado (backup antigo, só de contas, também abre). Pede a senha e confirma antes de substituir. Perfis/sessões não vêm no backup.</small></span><span aria-hidden="true">›</span></button>
     </div></div>
 
     <div class="section"><h4>Sobre e privacidade</h4><div class="panel">
@@ -150,8 +150,8 @@
         <small>App pessoal, sem afiliação com a Roblox Corporation. Teus dados ficam só neste PC: nenhum servidor, nenhuma telemetria, nenhum cookie. A única rede é consultar as APIs públicas oficiais do Roblox pra buscar avatar/skin e display name pelo username. Sem senha do Roblox e sem cookie de sessão — cada conta loga na página oficial dentro do perfil de navegador dela, e a sessão fica guardada pelo navegador. O app nunca lê essa sessão; respeita os Termos de Uso do Roblox.</small></div></div>
       <div class="opt"><div class="txt"><b>Portabilidade dos teus dados</b>
         <small>Exporta tudo num arquivo teu pelo backup criptografado acima e importa onde quiser. O arquivo é teu, a senha é tua, nada passa por servidor. Perfis de navegador e sessões nunca entram no backup.</small></div></div>
-      <div class="opt link danger" id="wipeData"><div class="txt">
-        <b>Apagar todos os dados locais</b><small>Remove contas, preferências, backups locais e os perfis persistentes de navegador (incluindo as sessões que o navegador guardou neles). Não apaga nenhuma conta do Roblox e não tem desfazer — exporta um backup antes se quiser guardar.</small></div><span>›</span></div>
+      <button type="button" class="opt link danger" id="wipeData"><span class="txt">
+        <b>Apagar todos os dados locais</b><small>Remove contas, preferências, backups locais e os perfis persistentes de navegador (incluindo as sessões que o navegador guardou neles). Não apaga nenhuma conta do Roblox e não tem desfazer — exporta um backup antes se quiser guardar.</small></span><span aria-hidden="true">›</span></button>
     </div></div>
   </section>
 </main>
@@ -159,16 +159,16 @@
 <dialog id="modal">
   <h3 id="modalTitle">Adicionar conta</h3>
   <p>Busca avatar/skin, display name e ID nas APIs públicas do Roblox e salva só localmente.</p>
-  <label>Username</label>
+  <label for="newUser">Username</label>
   <input id="newUser" placeholder="Seu username do Roblox" autocomplete="off" maxlength="20">
-  <label>Grupo</label>
+  <label for="newGroup">Grupo</label>
   <select id="newGroup"></select>
-  <label>Papel / aparelho</label>
+  <label for="newRole">Papel / aparelho</label>
   <select id="newRole">
     <option>Jogando · este PC</option><option>AFK · celular</option>
     <option>AFK · outro aparelho</option><option>Storage</option><option>Reserva</option>
   </select>
-  <label>Notas (opcional)</label>
+  <label for="newNotes">Notas (opcional)</label>
   <textarea id="newNotes" rows="2" maxlength="500" placeholder="Ex.: conta do evento, não mexer nos itens..."></textarea>
   <p class="note">Só o username é salvo aqui. A senha nunca entra neste app:
   cada conta tem um perfil de navegador persistente só dela — na primeira
@@ -212,10 +212,11 @@
 <dialog id="importModal">
   <h3>Importar usernames</h3>
   <p>Um username por linha (máx. 50). Busca avatar/skin de cada um com pausa entre as consultas.</p>
+  <label for="importText">Usernames (um por linha)</label>
   <textarea id="importText" rows="8" placeholder="conta_um&#10;conta_dois&#10;conta_tres"></textarea>
-  <label>Grupo</label>
+  <label for="importGroup">Grupo</label>
   <select id="importGroup"></select>
-  <label>Papel / aparelho</label>
+  <label for="importRole">Papel / aparelho</label>
   <select id="importRole">
     <option>Jogando · este PC</option><option>AFK · celular</option>
     <option>AFK · outro aparelho</option><option>Storage</option><option>Reserva</option>
@@ -227,10 +228,10 @@
 <dialog id="passwordModal">
   <h3 id="passwordTitle">Senha do backup</h3>
   <p id="passwordHint"></p>
-  <label>Senha</label>
+  <label for="passwordInput">Senha</label>
   <input id="passwordInput" type="password" autocomplete="new-password">
   <div id="passwordConfirmRow">
-    <label>Repete a senha</label>
+    <label for="passwordConfirm">Repete a senha</label>
     <input id="passwordConfirm" type="password" autocomplete="new-password">
   </div>
   <button class="submit" id="passwordOk">Confirmar</button>
@@ -250,14 +251,14 @@
     <div class="opt"><div class="txt"><b>Ctrl+K</b><small>Buscar contas e jogos favoritos</small></div></div>
     <div class="opt"><div class="txt"><b>?</b><small>Abrir esta lista de atalhos</small></div></div>
     <div class="opt"><div class="txt"><b>Esc</b><small>Fechar a janela aberta</small></div></div>
-    <div class="opt"><div class="txt"><b>Enter</b><small>Buscar jogo (na aba Games)</small></div></div>
+    <div class="opt"><div class="txt"><b>Enter</b><small>Buscar jogo (na aba Jogos)</small></div></div>
     <div class="opt"><div class="txt"><b>Arrastar card</b><small>Reordenar contas dentro do grupo (ordem manual)</small></div></div>
   </div>
   <button class="cancel" data-close="shortcutsModal">Fechar</button>
 </dialog>
 
 <input type="file" id="backupFile" accept=".json,application/json" class="hidden">
-<div id="toast"></div>
+<div id="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 <script type="module" src="./main.js"></script>
 </body>
 </html>

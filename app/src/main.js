@@ -26,6 +26,9 @@ let games = []; // {placeId, universeId, name, iconUrl, favorite, lastPlayed, pl
 let searchResults = [];
 let trendingGames = []; // "Em alta agora" (API pública, sessão atual)
 let trendingLoaded = false;
+let trendingLoading = false;
+let gameSearchStatus = "idle";
+let gameSearchQuery = "";
 const quickFilter = { group: "", role: "", profile: "" }; // chips de filtro rápido
 let servers = [];
 let serverGame = null;
@@ -76,8 +79,7 @@ async function copyText(text, okMsg) {
   } catch { /* caminho antigo abaixo */ }
   const ta = document.createElement("textarea");
   ta.value = text;
-  ta.style.position = "fixed";
-  ta.style.opacity = "0";
+  ta.className = "copy-buffer";
   document.body.appendChild(ta);
   ta.select();
   let ok = false;
@@ -210,8 +212,24 @@ function el(tag, className, text) {
   if (text != null) node.textContent = text;
   return node;
 }
+function emptyState(title, text, actionLabel = null, action = null, name = "") {
+  const box = el("div", "empty-state");
+  box.setAttribute("role", "status");
+  const icon = el("div", "empty-state-icon", "◆");
+  icon.setAttribute("aria-hidden", "true");
+  box.append(icon, el("h3", null, title), el("p", null, text));
+  if (actionLabel) box.appendChild(actionButton("empty-state-action", actionLabel, action, name));
+  return box;
+}
+function loadingState(title, text) {
+  const box = emptyState(title, text);
+  box.classList.add("loading");
+  box.setAttribute("aria-busy", "true");
+  return box;
+}
 function actionButton(className, label, action, name, title) {
   const btn = el("button", className, label);
+  btn.type = "button";
   btn.dataset.action = action;
   btn.dataset.name = name;
   if (title) { btn.title = title; btn.setAttribute("aria-label", title); }
@@ -230,12 +248,12 @@ function avatarEl(a, i) {
     img.addEventListener("error", () => {
       box.classList.remove("loading");
       img.remove();
-      box.style.background = colors[0];
+      box.className = "avatar avatar-color-0";
       box.prepend(document.createTextNode(initial));
     });
     box.appendChild(img);
   } else {
-    box.style.background = colors[i % colors.length];
+    box.classList.add("avatar-color-" + (i % colors.length));
     box.appendChild(document.createTextNode(initial));
   }
   if (a.running) {
@@ -274,7 +292,7 @@ function render(animate = false) {
       "card" + (a.running ? " is-running" : "") + (a.fav ? " is-fav" : "") +
       (isActive ? " is-active" : "") + (isLast ? " is-last" : "") +
       (animate ? " enter" : ""));
-    if (animate) card.style.setProperty("--i", Math.min(i, 12));
+    card.setAttribute("aria-label", "Conta " + (a.displayName || a.name));
     card.appendChild(avatarEl(a, i));
     card.appendChild(el("h3", null, a.displayName || a.name));
     card.appendChild(el("p", null, "@" + a.name + " · ID " + a.id));
@@ -298,6 +316,10 @@ function render(animate = false) {
       warn.title = "A API pública marca esta conta como banida/desativada. Detalhes e apelação: botão Status da conta, na página oficial dentro do perfil dela.";
       card.appendChild(warn);
     }
+    card.appendChild(actionButton("launch", "▶ Jogar nesta conta", "launch", a.name,
+      "Escolher o jogo e abrir no perfil de " + a.name + "; o Play lá abre o Player nesta conta"));
+    card.appendChild(actionButton("icon browser-btn", "🔑 Autenticar",
+      "auth", a.name, "Abrir o perfil de " + a.name + " na página oficial de login"));
     const detail = [fmtCreated(a.created),
       a.friendsCount != null ? fmtCount(a.friendsCount) + " amigos" : null,
       a.followersCount != null ? fmtCount(a.followersCount) + " seguidores" : null,
@@ -331,8 +353,6 @@ function render(animate = false) {
     card.appendChild(row);
     const row2 = el("div", "row");
     row2.append(
-      actionButton("icon", "🔑 Autenticar", "auth", a.name,
-        "Abrir o perfil de " + a.name + " na página oficial de login"),
       actionButton("icon", "⧉ Username", "copy-user", a.name,
         "Copiar o username de " + a.name + " pra colar no login oficial")
     );
@@ -395,8 +415,6 @@ function render(animate = false) {
         "Abrir a aba de segurança oficial no perfil de " + a.name)
     );
     card.appendChild(row4);
-    card.appendChild(actionButton("launch", "▶ Jogar nesta conta", "launch", a.name,
-      "Escolher o jogo e abrir no perfil de " + a.name + "; o Play lá abre o Player nesta conta"));
     // Arrastar pra reordenar (ordem manual, dentro do grupo).
     if (sort === "manual") {
       card.draggable = true;
@@ -406,8 +424,21 @@ function render(animate = false) {
     return card;
   });
   const add = actionButton("add", null, "add", "", "Adicionar conta");
-  add.append(el("b", null, "＋"), document.createTextNode("Add account"));
-  grid.replaceChildren(...cards, add);
+  add.append(el("b", null, "＋"), document.createTextNode("Adicionar conta"));
+  if (cards.length === 0) {
+    const hasAccounts = accounts.length > 0;
+    const empty = emptyState(
+      hasAccounts ? "Nenhuma conta encontrada" : "Nenhuma conta ainda",
+      hasAccounts
+        ? "Limpe a busca ou remova os filtros para ver suas contas."
+        : "Adicione uma conta para organizar perfis e jogos neste PC.",
+      "＋ Adicionar conta",
+      "add"
+    );
+    grid.replaceChildren(empty, add);
+  } else {
+    grid.replaceChildren(...cards, add);
+  }
 }
 function renderSearchGames(q) {
   const box = document.getElementById("searchGames");
@@ -623,7 +654,7 @@ function renderGroups() {
   const cards = groups.map((g, i) => {
     const card = el("article", "card");
     const box = el("div", "avatar", (g[0] || "?").toUpperCase());
-    box.style.background = colors[i % colors.length];
+    box.classList.add("avatar-color-" + (i % colors.length));
     card.appendChild(box);
     card.appendChild(el("h3", null, g));
     card.appendChild(el("p", null, accounts.filter((a) => a.group === g).length + " conta(s)"));
@@ -646,11 +677,17 @@ function renderGroups() {
 function gameIcon(g) {
   const box = el("div", "game-icon");
   if (validAvatar(g.iconUrl)) {
+    box.classList.add("loading");
     const img = document.createElement("img");
     img.loading = "lazy";
     img.setAttribute("src", g.iconUrl);
     img.setAttribute("alt", "");
-    img.addEventListener("error", () => { img.remove(); box.textContent = "🎮"; });
+    img.addEventListener("load", () => box.classList.remove("loading"));
+    img.addEventListener("error", () => {
+      box.classList.remove("loading");
+      img.remove();
+      box.textContent = "🎮";
+    });
     box.appendChild(img);
   } else box.textContent = "🎮";
   return box;
@@ -682,18 +719,41 @@ function renderGames() {
   const list = [...favs.map((g) => gameRow(g, "★ favorito")),
                 ...recents.map((g) => gameRow(g, "recente"))];
   document.getElementById("gameList").replaceChildren(
-    ...(list.length ? list : [el("div", "opt empty", "Nenhum jogo salvo ainda — busca um jogo acima e entra ou favorita.")]));
+    ...(list.length ? list : [emptyState(
+      "Nenhum jogo salvo",
+      "Busque um jogo pelo nome ou PlaceId e favorite-o para encontrá-lo aqui.",
+      "Ir para busca",
+      "focus-game-search"
+    )]));
   const trendingBox = document.getElementById("trendingList");
   if (trendingBox) trendingBox.replaceChildren(
     ...(trendingGames.length
       ? trendingGames.map((g) => gameRow(g, "🔥 em alta"))
-      : [el("div", "opt empty", trendingLoaded
-          ? "A lista pública não voltou agora — tenta ⟳ Atualizar."
-          : "Carregando os jogos em alta…")]));
+      : [trendingLoading
+          ? loadingState("Carregando em alta", "Consultando os jogos populares públicos.")
+          : trendingLoaded
+            ? emptyState("Em alta indisponível", "A lista pública não voltou agora. Tente atualizar.")
+            : emptyState("Veja os jogos em alta", "Abra esta aba para carregar a lista pública.")]));
+  const searchQuery = document.getElementById("placeSearch").value.trim();
+  const searchMessage = searchQuery === gameSearchQuery ? gameSearchStatus : "idle";
+  const searchEmpty = searchMessage === "loading"
+    ? loadingState("Buscando jogos", "Consultando os jogos públicos do Roblox.")
+    : searchMessage === "error"
+      ? emptyState("Busca indisponível", "Não foi possível concluir a busca. Tente novamente.",
+          "Tentar de novo", "search-game")
+      : searchMessage === "empty"
+        ? emptyState("Nenhum jogo encontrado", "Confira o nome ou o PlaceId e tente outra busca.",
+            "Limpar busca", "reset-game-search")
+        : emptyState("Comece uma busca", searchQuery
+            ? "Pressione Buscar para procurar este nome ou PlaceId."
+            : "Digite o nome do jogo ou o PlaceId para encontrar resultados reais.",
+          searchQuery ? "Buscar jogo" : "Ir para busca",
+          searchQuery ? "search-game" : "focus-game-search");
+  const currentSearchResults = searchMessage === "results" ? searchResults : [];
   document.getElementById("searchResults").replaceChildren(
-    ...(searchResults.length
-      ? searchResults.map((g) => gameRow(g, ""))
-      : [el("div", "opt empty", "Busca por nome ou PlaceId pra ver resultados reais.")]));
+    ...(currentSearchResults.length
+      ? currentSearchResults.map((g) => gameRow(g, ""))
+      : [searchEmpty]));
   document.getElementById("serverTitle").textContent =
     serverGame ? "Servidores públicos — " + serverGame.name : "Servidores públicos";
   const num = (id) => {
@@ -728,9 +788,14 @@ function renderGames() {
               "server-join", sv.id, "Entrar neste servidor"));
           return row;
         })
-      : [el("div", "opt empty", servers.length
-          ? "Nenhum servidor passa nos filtros — afrouxa o ping/faixa de jogadores."
-          : "Escolhe “Servidores” num jogo pra listar os públicos, do mais vazio pro mais cheio.")]));
+      : [servers.length
+          ? emptyState("Nenhum servidor corresponde", "Afrouxe o limite de ping ou a faixa de jogadores.")
+          : emptyState(
+              "Escolha um jogo",
+              "Abra “Servidores” em um jogo para ver os servidores públicos disponíveis.",
+              "Ver favoritos",
+              "focus-favorites"
+            )]));
 }
 function rememberGame(g, favorite) {
   const existing = games.find((x) => x.placeId === g.placeId);
@@ -751,23 +816,33 @@ async function searchGame() {
   const btn = document.getElementById("searchGame");
   btn.disabled = true;
   btn.textContent = "Buscando…";
+  gameSearchQuery = q;
+  gameSearchStatus = "loading";
+  searchResults = [];
+  renderGames();
   try {
     searchResults = (await invoke("search_games", { query: q })).map((g) => ({
       placeId: g.place_id, universeId: g.universe_id, name: g.name,
       iconUrl: g.icon_url, favorite: false, lastPlayed: null, playing: g.playing,
     }));
-    renderGames();
+    gameSearchStatus = searchResults.length ? "results" : "empty";
     toast(searchResults.length ? searchResults.length + " jogo(s) encontrado(s)"
                                : "Nenhum jogo encontrado", !searchResults.length);
   } catch (e) {
+    gameSearchStatus = "error";
     toast("Busca falhou: " + errText(e), true);
   } finally {
     btn.disabled = false;
     btn.textContent = "Buscar";
+    renderGames();
   }
 }
 async function loadTrending() {
+  if (trendingLoading) return;
+  trendingLoading = true;
+  renderGames();
   if (!isTauri) {
+    trendingLoading = false;
     trendingLoaded = true;
     renderGames();
     return;
@@ -779,9 +854,11 @@ async function loadTrending() {
       placeId: g.place_id, universeId: g.universe_id, name: g.name,
       iconUrl: g.icon_url, favorite: false, lastPlayed: null, playing: g.playing,
     }));
+    trendingLoading = false;
     trendingLoaded = true;
     renderGames();
   } catch (e) {
+    trendingLoading = false;
     trendingLoaded = true;
     renderGames();
     toast("Em alta indisponível agora: " + errText(e), true);
@@ -1065,14 +1142,14 @@ function openPlayModal(a) {
         return row;
       })
     : [el("div", "opt empty",
-        "Nenhum jogo salvo ainda — busca na aba Games, ou abre a página inicial no perfil e escolhe lá.")]));
+        "Nenhum jogo salvo ainda — busca na aba Jogos, ou abre a página inicial no perfil e escolhe lá.")]));
   document.getElementById("playHome").onclick = async () => {
     document.getElementById("playModal").close();
     await openAccountBrowser(a, "home");
   };
   openModal("playModal");
 }
-// Da aba Games: escolher a conta cujo perfil abre o jogo.
+// Da aba Jogos: escolher a conta cujo perfil abre o jogo.
 function openAccountPicker(game) {
   document.getElementById("accountPickTitle").textContent =
     "Abrir " + game.name + " no perfil de qual conta?";
@@ -1093,7 +1170,7 @@ function openAccountPicker(game) {
         row.append(txt, btn);
         return row;
       })
-    : [el("div", "opt empty", "Nenhuma conta salva ainda — adiciona uma na aba Accounts.")]));
+    : [el("div", "opt empty", "Nenhuma conta salva ainda — adiciona uma na aba Contas.")]));
   openModal("accountPickModal");
 }
 function openModal(id, ev) {
@@ -1133,6 +1210,25 @@ document.addEventListener("click", async (ev) => {
     const placeId = Number(name);
     const game = [...searchResults, ...trendingGames, ...games].find((g) => g.placeId === placeId);
     if (action === "add") openAccountModal(null, ev);
+    else if (action === "focus-game-search") {
+      document.getElementById("placeSearch").focus();
+      document.getElementById("placeSearch").select();
+    }
+    else if (action === "search-game") searchGame();
+    else if (action === "reset-game-search") {
+      document.getElementById("placeSearch").value = "";
+      gameSearchStatus = "idle";
+      gameSearchQuery = "";
+      searchResults = [];
+      renderGames();
+      document.getElementById("placeSearch").focus();
+    }
+    else if (action === "focus-favorites") {
+      document.getElementById("gameList").scrollIntoView({
+        behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        block: "start",
+      });
+    }
     else if (action === "edit" && a) openAccountModal(a, ev);
     else if (action === "filter-group") {
       document.getElementById("groupFilter").value = name;
@@ -1468,7 +1564,7 @@ let passwordResolve = null;
 function askPassword(title, hint, withConfirm) {
   document.getElementById("passwordTitle").textContent = title;
   document.getElementById("passwordHint").textContent = hint;
-  document.getElementById("passwordConfirmRow").style.display = withConfirm ? "" : "none";
+  document.getElementById("passwordConfirmRow").hidden = !withConfirm;
   document.getElementById("passwordInput").value = "";
   document.getElementById("passwordConfirm").value = "";
   const modal = document.getElementById("passwordModal");
@@ -1485,7 +1581,7 @@ function askPassword(title, hint, withConfirm) {
 }
 document.getElementById("passwordOk").onclick = () => {
   const pw = document.getElementById("passwordInput").value;
-  const confirmRow = document.getElementById("passwordConfirmRow").style.display !== "none";
+  const confirmRow = !document.getElementById("passwordConfirmRow").hidden;
   if (pw.length < 8) return toast("Senha precisa de pelo menos 8 caracteres", true);
   if (confirmRow && pw !== document.getElementById("passwordConfirm").value)
     return toast("As senhas não conferem", true);
@@ -1550,8 +1646,12 @@ document.getElementById("backupFile").onchange = async (ev) => {
 // Navegação, settings, atalhos
 // ------------------------------------------------------------------
 function applySettings() {
-  document.documentElement.style.setProperty("--accent", settings.accent);
+  document.documentElement.dataset.accent = settings.accent;
   document.body.classList.toggle("compact", !!settings.compact);
+  for (const btn of document.querySelectorAll("[data-accent]")) {
+    const selected = btn.dataset.accent === settings.accent;
+    btn.setAttribute("aria-pressed", String(selected));
+  }
   for (const btn of document.querySelectorAll("[data-setting]")) {
     const on = !!settings[btn.dataset.setting];
     btn.classList.toggle("on", on);
@@ -1566,12 +1666,17 @@ function applySettings() {
   document.getElementById("browserChoice").value = settings.browser;
 }
 document.getElementById("search").oninput = () => render();
+document.getElementById("placeSearch").addEventListener("input", renderGames);
 document.getElementById("groupFilter").onchange = () => { renderFilterChips(); render(); };
 document.getElementById("sortBy").onchange = () => render();
 document.querySelectorAll("#nav button").forEach((b) => {
   b.onclick = () => {
-    document.querySelectorAll("#nav button").forEach((x) => x.classList.remove("active"));
+    document.querySelectorAll("#nav button").forEach((x) => {
+      x.classList.remove("active");
+      x.removeAttribute("aria-current");
+    });
     b.classList.add("active");
+    b.setAttribute("aria-current", "page");
     ["accounts", "groups", "games", "options"].forEach((v) => {
       const section = document.getElementById("view-" + v);
       const show = b.dataset.view === v;
