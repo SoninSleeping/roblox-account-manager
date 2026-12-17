@@ -243,3 +243,5 @@ frontend reverter) e `docs/EXTENSOES.md` preparando o fluxo do
 Kaio adicionar coisas novas sem quebrar o resto. Limites
 mantidos: sem senha/cookie/sessão, sem login automático, sem
 cap de RAM, sem presença/rastreamento.
+
+- 2026-12-16: disparo de build de validação no GitHub Actions (commit só de documentação, sem mudança de código).
