@@ -72,6 +72,10 @@ específico/VIP) usa a sessão atual do Player, e pra conta específica
 o caminho confiável é "👤 No perfil…" (ou o Jogar do card), que
 inicia a partir do perfil autenticado.
 
+## v0.6.2 (cards estilo prints, info/editar por ícone)
+
+Grid de cards grandes com avatar circular, nome (alias se tiver), ID, RAM/CPU quando rodando, três botões de ícone com tooltip — ⓘ Informações da conta (grade de campos + ações), ✎ Editar (alias, descrição, grupo, papel; trocar senha abre a página oficial no perfil dela) e 🗑 Excluir do organizador — e botão grande ▶ Jogar. Sem campo de Robux/cookie: saldo e sessão nunca são lidos pelo app.
+
 ## v0.6.1 (em alta, detalhe da conta, filtros, janela lembrada)
 
 - Games ganha "🔥 Em alta agora": jogos populares da lista

@@ -1,4 +1,4 @@
-// Frontend do organizador (v0.6.1).
+// Frontend do organizador (v0.6.2).
 // Blueprint de segurança: renderização só com createElement/
 // textContent/setAttribute — nenhuma inserção de HTML com dados dinâmicos.
 // No app Tauri, tudo que é dado/cripto/rede passa pelos comandos Rust.
@@ -102,7 +102,8 @@ function toBackend(a) {
     username: a.name, display_name: a.displayName ?? null,
     user_id: /^\d+$/.test(a.id ?? "") ? Number(a.id) : null,
     group: a.group, favorite: !!a.fav, last_used: a.lastUsed ?? null,
-    notes: a.notes ?? null, role: a.papel ?? null, device: a.device ?? null,
+    notes: a.notes ?? null, alias: a.alias ?? null, added_at: a.addedAt ?? null,
+    role: a.papel ?? null, device: a.device ?? null,
     avatar_url: a.avatarUrl ?? null, profile_ready: !!a.profileReady,
     last_place_id: a.lastPlaceId ?? null,
     banned: !!a.banned, created: a.created ?? null,
@@ -120,6 +121,7 @@ function fromBackend(a) {
     id: a.user_id != null ? String(a.user_id) : "—",
     avatarUrl: a.avatar_url ?? null, group: a.group, fav: !!a.favorite,
     lastUsed: a.last_used ?? null, notes: a.notes ?? null,
+    alias: a.alias ?? null, addedAt: a.added_at ?? null,
     papel: a.role ?? "", device: a.device ?? null, running: false,
     profileReady: !!a.profile_ready, lastPlaceId: a.last_place_id ?? null,
     banned: !!a.banned, created: a.created ?? null,
@@ -256,9 +258,9 @@ function avatarEl(a, i) {
     box.classList.add("avatar-color-" + (i % colors.length));
     box.appendChild(document.createTextNode(initial));
   }
-  if (a.running) {
+  if (a.running || a.profileReady) {
     const dot = el("span", "dot");
-    dot.title = "Rodando neste PC";
+    dot.title = a.running ? "Rodando neste PC" : "Perfil pronto (login marcado)";
     box.appendChild(dot);
   }
   return box;
@@ -271,7 +273,7 @@ function render(animate = false) {
     (!quickFilter.role || (a.papel || "") === quickFilter.role) &&
     (!quickFilter.profile ||
       (quickFilter.profile === "ready" ? !!a.profileReady : !a.profileReady)) &&
-    [a.name, a.displayName || "", a.group, a.notes || ""]
+    [a.name, a.displayName || "", a.alias || "", a.group, a.notes || ""]
       .some((f) => f.toLowerCase().includes(q)));
   const sort = document.getElementById("sortBy").value;
   if (sort === "name") list = [...list].sort((x, y) => x.name.localeCompare(y.name));
@@ -292,129 +294,43 @@ function render(animate = false) {
       "card" + (a.running ? " is-running" : "") + (a.fav ? " is-fav" : "") +
       (isActive ? " is-active" : "") + (isLast ? " is-last" : "") +
       (animate ? " enter" : ""));
-    card.setAttribute("aria-label", "Conta " + (a.displayName || a.name));
+    card.setAttribute("aria-label", "Conta " + (a.alias || a.displayName || a.name));
     card.appendChild(avatarEl(a, i));
-    card.appendChild(el("h3", null, a.displayName || a.name));
-    card.appendChild(el("p", null, "@" + a.name + " · ID " + a.id));
-    const tag = el("span", "tag" + (isActive ? " active" : ""),
-      isActive ? "● conta ativa neste PC" : a.group + (a.running ? " · rodando" : ""));
-    card.appendChild(tag);
-    if (isLast) card.appendChild(el("span", "tag last", "↩ última conta usada"));
-    // Indicador honesto: marcação manual manda; pasta do perfil
-    // existir só diz que ele já foi criado (sessão é do navegador).
-    const profileTag = a.profileReady
-      ? el("span", "tag profile-ready", "🟢 perfil pronto")
-      : profileDirs[a.name]
-        ? el("span", "tag profile-created", "🟡 perfil criado — confirma o login")
-        : el("span", "tag profile-pending", "⚪ primeiro login pendente");
-    profileTag.title = a.profileReady
-      ? "Tu marcou que já logou neste perfil. A sessão fica no navegador; se o Roblox pedir login de novo, usa Autenticar."
-      : "O app não lê a sessão do navegador. Loga na página oficial dentro do perfil e marca “já loguei”.";
-    card.appendChild(profileTag);
-    if (a.banned) {
-      const warn = el("span", "tag banned", "⚠ banida/desativada (API pública)");
-      warn.title = "A API pública marca esta conta como banida/desativada. Detalhes e apelação: botão Status da conta, na página oficial dentro do perfil dela.";
-      card.appendChild(warn);
-    }
-    card.appendChild(actionButton("launch", "▶ Jogar nesta conta", "launch", a.name,
-      "Escolher o jogo e abrir no perfil de " + a.name + "; o Play lá abre o Player nesta conta"));
-    card.appendChild(actionButton("icon browser-btn", "🔑 Autenticar",
-      "auth", a.name, "Abrir o perfil de " + a.name + " na página oficial de login"));
-    const detail = [fmtCreated(a.created),
-      a.friendsCount != null ? fmtCount(a.friendsCount) + " amigos" : null,
-      a.followersCount != null ? fmtCount(a.followersCount) + " seguidores" : null,
-    ].filter(Boolean).join(" · ");
-    if (detail) card.appendChild(el("p", "detail", detail));
-    card.appendChild(el("p", null, a.papel || ""));
-    if (a.notes) card.appendChild(el("p", "notes", a.notes));
-    card.appendChild(el("p", null, lastTxt));
-    const stats = el("div", "stats");
+    card.appendChild(el("h3", null, a.alias || a.displayName || a.name));
+    card.appendChild(el("p", "card-id", "ID " + a.id));
     if (a.running && settings.showStats) {
+      const stats = el("div", "stats");
       const ram = el("span", "chip");
       ram.append("▦ ", el("b", null, (a.ram ?? 0).toFixed(1) + " GB"));
       const cpu = el("span", "chip");
-      cpu.append("◉ ", el("b", null, (a.cpu ?? 0).toFixed(1) + "%"), " CPU");
+      cpu.append("◉ ", el("b", null, (a.cpu ?? 0).toFixed(1) + "%"));
       stats.append(ram, cpu);
-    } else if (a.running) {
-      stats.appendChild(el("span", "chip", "rodando"));
-    } else {
-      stats.appendChild(el("span", "chip", "fechado"));
+      card.appendChild(stats);
     }
-    card.appendChild(stats);
-    const row = el("div", "row");
-    row.append(
-      actionButton("icon", "⟳", "refresh", a.name, "Atualizar avatar/skin de " + a.name),
-      actionButton("icon", "✎", "edit", a.name, "Editar " + a.name),
-      actionButton("icon", a.fav ? "★" : "☆", "fav", a.name, "Favoritar " + a.name),
-      actionButton("icon", "🗑", "remove", a.name, "Remover " + a.name),
-      actionButton("icon", "ⓘ Detalhes", "detail", a.name,
-        "Ver saúde, histórico, perfil e ações de " + a.name + " num painel só")
-    );
-    card.appendChild(row);
-    const row2 = el("div", "row");
-    row2.append(
-      actionButton("icon", "⧉ Username", "copy-user", a.name,
-        "Copiar o username de " + a.name + " pra colar no login oficial")
-    );
-    card.appendChild(row2);
-    card.appendChild(actionButton("icon browser-btn", "🌐 Abrir perfil da conta",
-      "browser", a.name,
-      "Abre o perfil persistente de " + a.name + " na página inicial oficial; a sessão fica no navegador"));
-    card.appendChild(actionButton("icon browser-btn profile-mark",
-      a.profileReady ? "✓ Já loguei neste perfil (desmarcar)" : "Marcar: já loguei neste perfil",
-      "profile-mark", a.name,
-      "Marcação tua de que o login já foi feito no perfil de " + a.name));
-    // Histórico local (só o que foi aberto pelo perfil dela NESTE
-    // app) — rótulo honesto, sem fingir que é o histórico do Roblox.
-    const history = [...(a.playHistory || [])];
-    if (history.length) {
-      const most = [...history].sort((x, y) => y.count - x.count)[0];
-      card.appendChild(el("p", "history-most",
-        "🏆 Mais jogado neste app: " + most.name + " (" + most.count + "×)"));
-      const recents = [...history]
-        .sort((x, y) => (y.lastPlayed || "").localeCompare(x.lastPlayed || ""))
-        .slice(0, 4);
-      const hrow = el("div", "history-row");
-      hrow.appendChild(el("span", "history-label", "Recentes neste app:"));
-      for (const h of recents) {
-        const btn = actionButton("history-game", null, "history-open", String(h.placeId),
-          h.name + " · " + h.count + "× neste app — abrir no perfil de " + a.name);
-        btn.dataset.account = a.name;
-        if (validAvatar(h.iconUrl)) {
-          const img = document.createElement("img");
-          img.loading = "lazy";
-          img.setAttribute("src", h.iconUrl);
-          img.setAttribute("alt", h.name);
-          img.addEventListener("error", () => { img.remove(); btn.textContent = "🎮"; });
-          btn.appendChild(img);
-        } else btn.textContent = "🎮";
-        hrow.appendChild(btn);
-      }
-      card.appendChild(hrow);
+    const tags = el("div", "card-tags");
+    if (isActive) tags.appendChild(el("span", "tag active", "● conta ativa neste PC"));
+    if (isLast) tags.appendChild(el("span", "tag last", "↩ última conta usada"));
+    if (a.fav) tags.appendChild(el("span", "tag", "★ favorita"));
+    if (a.banned) {
+      const warn = el("span", "tag banned", "⚠ banida/desativada");
+      warn.title = "A API pública marca esta conta como banida/desativada. Detalhes e apelação: Informações da conta → Status da conta, na página oficial dentro do perfil dela.";
+      tags.appendChild(warn);
     }
-    const info = profileInfo[a.name];
-    if (info?.exists) {
-      card.appendChild(el("p", "profile-size",
-        "Perfil no disco: " + fmtBytes(info.sizeBytes)));
-    }
-    const row3 = el("div", "row");
-    row3.append(
-      actionButton("icon", "⭐ Favoritos públicos", "fav-public", a.name,
-        "Jogos favoritos públicos de " + a.name + " (API pública, sem login)"),
-      actionButton("icon", "🧹 Limpar perfil", "clear-profile", a.name,
-        "Apagar a pasta do perfil de " + a.name + " (a sessão dela vai junto)")
+    if (tags.childNodes.length) card.appendChild(tags);
+    const iconRow = el("div", "row icon-row");
+    iconRow.append(
+      actionButton("icon icon-btn", "ⓘ", "detail", a.name,
+        "Informações da conta"),
+      actionButton("icon icon-btn", "✎", "edit", a.name, "Editar conta"),
+      actionButton("icon icon-btn danger-icon", "🗑", "remove", a.name,
+        "Excluir conta")
     );
-    card.appendChild(row3);
-    const row4 = el("div", "row");
-    row4.append(
-      actionButton("icon", "🛡 Status da conta", "acct-status", a.name,
-        "Abrir Violations & Appeals oficial no perfil de " + a.name + " — avisos/punições aparecem lá, logado; o app não lê nada disso"),
-      actionButton("icon", "⚙ Configurações", "acct-settings", a.name,
-        "Abrir as configurações oficiais no perfil de " + a.name),
-      actionButton("icon", "🔒 Segurança", "acct-security", a.name,
-        "Abrir a aba de segurança oficial no perfil de " + a.name)
-    );
-    card.appendChild(row4);
+    card.appendChild(iconRow);
+    card.appendChild(actionButton("launch", "▶ Jogar", "launch", a.name,
+      "Jogar nesta conta: escolher o jogo e abrir no perfil de " + a.name));
+    if (!a.profileReady)
+      card.appendChild(actionButton("icon browser-btn", "🔑 Autenticar",
+        "auth", a.name, "Abrir o perfil de " + a.name + " na página oficial de login"));
     // Arrastar pra reordenar (ordem manual, dentro do grupo).
     if (sort === "manual") {
       card.draggable = true;
@@ -542,93 +458,87 @@ function renderFilterChips() {
 }
 // Painel consolidado da conta: saúde pública, histórico local,
 // favoritos públicos, perfil e ações — sem poluir o card.
+function fmtAdded(iso) {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "—"
+    : d.toLocaleDateString("pt-BR", { day: "numeric", month: "short", year: "numeric" });
+}
 function openAccountDetail(a) {
-  document.getElementById("detailTitle").textContent = "Detalhes da conta";
+  document.getElementById("detailTitle").textContent = "Informações da conta";
   const body = document.getElementById("detailBody");
   const head = el("div", "detail-head");
   const idx = Math.max(0, accounts.indexOf(a));
   head.appendChild(avatarEl(a, idx));
   const headTxt = el("div");
-  headTxt.append(el("h4", null, a.displayName || a.name),
-    el("p", null, "@" + a.name + " · ID " + a.id),
-    el("p", null, [a.group, a.papel].filter(Boolean).join(" · ")));
+  headTxt.append(el("h4", null, a.alias || a.displayName || a.name),
+    el("p", null, "@" + a.name));
   head.appendChild(headTxt);
-  const section = (title, rows) => {
-    const sec = el("div", "detail-section");
-    sec.appendChild(el("h5", null, title));
-    const panel = el("div", "panel");
-    for (const [b, small] of rows) {
-      const row = el("div", "opt");
-      const txt = el("div", "txt");
-      txt.append(el("b", null, b));
-      if (small) txt.appendChild(el("small", null, small));
-      row.appendChild(txt);
-      panel.appendChild(row);
-    }
-    sec.appendChild(panel);
-    return sec;
-  };
   const days = lastUsedDays(a);
-  const health = [
-    [a.banned ? "⚠ Banida/desativada (API pública)" : "Sem marca de ban na API pública",
-     "Avisos/punições de verdade só na página oficial de status, dentro do perfil dela."],
-    ["Conta criada", fmtCreated(a.created)?.replace("desde ", "") || "atualiza a conta (⟳) pra buscar"],
-    ["Amigos / seguidores públicos",
-     [a.friendsCount != null ? fmtCount(a.friendsCount) + " amigos" : null,
-      a.followersCount != null ? fmtCount(a.followersCount) + " seguidores" : null]
-       .filter(Boolean).join(" · ") || "atualiza a conta (⟳) pra buscar"],
-    ["Último uso neste app",
-     days === null ? "sem uso registrado" : days === 0 ? "hoje" : "há " + days + " dia(s)"],
-  ];
+  const info = profileInfo[a.name];
   const history = [...(a.playHistory || [])];
   const most = history.length ? [...history].sort((x, y) => y.count - x.count)[0] : null;
   const recents = [...history]
     .sort((x, y) => (y.lastPlayed || "").localeCompare(x.lastPlayed || ""))
     .slice(0, 5);
-  const historyRows = history.length
-    ? [["🏆 Mais jogado neste app", most.name + " · " + most.count + "×"],
-       ["Recentes neste app", recents.map((h) => h.name).join(" · ")]]
-    : [["Histórico local vazio", "Joga pelo perfil dela (▶ Jogar nesta conta) que o histórico aparece aqui."]];
   const favs = favoritesCache[a.name];
-  const favRows = [[
-    favs ? (favs.available
-      ? "⭐ " + favs.games.length + " favorito(s) público(s)"
-      : "Favoritos públicos indisponíveis nesta conta")
-    : "Favoritos públicos ainda não consultados",
-    favs?.available && favs.games.length
-      ? favs.games.slice(0, 5).map((g) => g.name).join(" · ")
-      : "Lista pública da conta, sem login; privacidade bloqueando = indisponível, sem contorno.",
-  ]];
-  const info = profileInfo[a.name];
-  const profileRows = [
-    [a.profileReady ? "🟢 Perfil pronto (tu marcou o login)"
-      : profileDirs[a.name] ? "🟡 Perfil criado — confirma o login"
-      : "⚪ Primeiro login pendente",
-     "A sessão fica no navegador; o app nunca lê cookie/sessão."],
-    ["Tamanho do perfil no disco",
-     info?.exists ? fmtBytes(info.sizeBytes) : "perfil ainda não criado neste navegador"],
-    ["Navegador dos perfis",
-     { auto: "Automático (Edge, depois Chrome)", edge: "Microsoft Edge", chrome: "Google Chrome" }[settings.browser]],
+  // Grade de campos estilo print — só dado local ou público já
+  // consultado. Sem Robux: saldo exige sessão e o app não lê sessão.
+  const fields = [
+    ["USERNAME", a.name],
+    ["DISPLAY NAME", a.displayName || "—"],
+    ["USER ID", a.id],
+    ["ALIAS", a.alias || "—"],
+    ["GRUPO / PAPEL", [a.group, a.papel].filter(Boolean).join(" · ") || "—"],
+    ["ADICIONADA EM", fmtAdded(a.addedAt)],
+    ["CONTA CRIADA", fmtCreated(a.created)?.replace("desde ", "") || "atualiza (⟳) pra buscar"],
+    ["AMIGOS / SEGUIDORES",
+     [a.friendsCount != null ? fmtCount(a.friendsCount) + " amigos" : null,
+      a.followersCount != null ? fmtCount(a.followersCount) + " seguidores" : null]
+       .filter(Boolean).join(" · ") || "atualiza (⟳) pra buscar"],
+    ["PERFIL NO NAVEGADOR",
+     a.profileReady ? "🟢 pronto (tu marcou o login)"
+       : profileDirs[a.name] ? "🟡 criado — confirma o login"
+       : "⚪ primeiro login pendente"],
+    ["TAMANHO DO PERFIL", info?.exists ? fmtBytes(info.sizeBytes) : "ainda não criado"],
+    ["SAÚDE PÚBLICA", a.banned ? "⚠ banida/desativada (API pública)" : "sem marca de ban"],
+    ["ÚLTIMO USO NESTE APP",
+     days === null ? "sem uso registrado" : days === 0 ? "hoje" : "há " + days + " dia(s)"],
+    ["🏆 MAIS JOGADO NESTE APP", most ? most.name + " · " + most.count + "×" : "—"],
+    ["RECENTES NESTE APP", recents.length ? recents.map((h) => h.name).join(" · ") : "—"],
+    ["⭐ FAVORITOS PÚBLICOS",
+     favs ? (favs.available ? favs.games.length + " jogo(s)" : "indisponíveis nesta conta")
+          : "ainda não consultados"],
   ];
-  const actions = el("div", "detail-actions");
+  const gridFields = el("div", "info-grid");
+  for (const [label, value] of fields) {
+    const cell = el("div", "info-cell");
+    cell.append(el("small", null, label), el("b", null, value));
+    gridFields.appendChild(cell);
+  }
+  const actions = el("div", "info-actions");
   actions.append(
-    actionButton("icon", "▶ Jogar nesta conta", "launch", a.name),
-    actionButton("icon", "🔑 Autenticar", "auth", a.name),
-    actionButton("icon", "🌐 Abrir perfil", "browser", a.name),
-    actionButton("icon", "⟳ Atualizar saúde", "refresh", a.name),
-    actionButton("icon", "⭐ Favoritos públicos", "fav-public", a.name),
-    actionButton("icon", "🛡 Status da conta", "acct-status", a.name),
-    actionButton("icon", "⚙ Configurações", "acct-settings", a.name),
-    actionButton("icon", "🔒 Segurança", "acct-security", a.name),
-    actionButton("icon", "✎ Editar", "edit", a.name)
+    actionButton("info-action", "⧉ Copiar username", "copy-user", a.name),
+    actionButton("info-action", "⟳ Atualizar avatar/saúde pública", "refresh", a.name),
+    actionButton("info-action", "▶ Jogar nesta conta", "launch", a.name),
+    actionButton("info-action", "🔑 Autenticar no perfil", "auth", a.name),
+    actionButton("info-action", "🌐 Abrir no navegador (perfil dela)", "browser", a.name),
+    actionButton("info-action", "👤 Abrir página pública do perfil", "public-profile", a.name),
+    actionButton("info-action", a.fav ? "★ Desfavoritar" : "☆ Favoritar", "fav", a.name),
+    actionButton("info-action",
+      a.profileReady ? "✓ Já loguei neste perfil (desmarcar)" : "Marcar: já loguei neste perfil",
+      "profile-mark", a.name),
+    actionButton("info-action", "⭐ Favoritos públicos", "fav-public", a.name),
+    actionButton("info-action", "🛡 Status da conta (avisos/punições)", "acct-status", a.name),
+    actionButton("info-action", "⚙ Configurações oficiais", "acct-settings", a.name),
+    actionButton("info-action", "🔒 Segurança oficial", "acct-security", a.name),
+    actionButton("info-action", "✎ Editar conta", "edit", a.name),
+    actionButton("info-action", "🧹 Limpar perfil desta conta", "clear-profile", a.name)
   );
-  const actSec = el("div", "detail-section");
-  actSec.append(el("h5", null, "Ações"), actions);
-  body.replaceChildren(head,
-    section("Saúde pública", health),
-    section("Jogos desta conta", [...historyRows, ...favRows]),
-    section("Perfil no navegador", profileRows),
-    actSec);
+  const note = el("p", "note",
+    "A sessão fica no navegador do perfil dela; o app nunca lê cookie, senha ou saldo. " +
+    "Avisos/punições aparecem na página oficial de status, logado nela.");
+  body.replaceChildren(head, gridFields, actions, note);
   openModal("detailModal");
 }
 function fillGroupSelects() {
@@ -1181,19 +1091,48 @@ function openModal(id, ev) {
   modal.showModal();
 }
 function openAccountModal(a = null, ev = null) {
-  editingName = a?.name ?? null;
-  document.getElementById("modalTitle").textContent =
-    a ? "Editar conta" : "Adicionar conta";
+  if (a) return openEditModal(a, ev);
+  editingName = null;
+  document.getElementById("modalTitle").textContent = "Adicionar conta";
   const user = document.getElementById("newUser");
-  user.value = a?.name ?? "";
-  user.disabled = !!a;
+  user.value = "";
+  user.disabled = false;
   fillGroupSelects();
-  document.getElementById("newGroup").value = a?.group ?? groups[0];
-  document.getElementById("newRole").value = a?.papel || "Jogando · este PC";
-  document.getElementById("newNotes").value = a?.notes ?? "";
-  document.getElementById("confirmAdd").textContent =
-    a ? "Salvar alterações" : "＋ Adicionar conta";
+  document.getElementById("newGroup").value = groups[0];
+  document.getElementById("newRole").value = "Jogando · este PC";
+  document.getElementById("newNotes").value = "";
+  document.getElementById("confirmAdd").textContent = "＋ Adicionar conta";
   openModal("modal", ev);
+}
+function openEditModal(a, ev = null) {
+  editingName = a.name;
+  const head = document.getElementById("editHead");
+  const idx = Math.max(0, accounts.indexOf(a));
+  const headTxt = el("div");
+  headTxt.append(el("h4", null, a.alias || a.displayName || a.name),
+    el("p", null, "@" + a.name + " · ID " + a.id));
+  head.replaceChildren(avatarEl(a, idx), headTxt);
+  document.getElementById("editAlias").value = a.alias ?? "";
+  document.getElementById("editNotes").value = a.notes ?? "";
+  fillGroupSelects();
+  const groupSel = document.getElementById("editGroup");
+  groupSel.replaceChildren(...groups.map((g) => {
+    const o = el("option", null, g); o.value = g; return o;
+  }));
+  groupSel.value = groups.includes(a.group) ? a.group : groups[0];
+  document.getElementById("editRole").value = a.papel || "Jogando · este PC";
+  openModal("editModal", ev);
+}
+async function removeAccount(a) {
+  if (!confirm("Excluir " + a.name + " do organizador?\n\n" +
+    "Isso remove só o registro local: NÃO apaga a conta do Roblox " +
+    "nem o perfil de navegador dela (limpar o perfil é outra ação, " +
+    "em Informações da conta).")) return false;
+  accounts = accounts.filter((x) => x.name !== a.name);
+  if (lastAccount === a.name) { lastAccount = null; persistState(); }
+  await persist(); render(); renderGroups();
+  toast(a.name + " removida do organizador");
+  return true;
 }
 
 document.addEventListener("click", async (ev) => {
@@ -1203,7 +1142,7 @@ document.addEventListener("click", async (ev) => {
     // (outro modal/página vai abrir por cima).
     if (btn.closest("#detailModal") &&
         ["launch", "auth", "browser", "fav-public", "acct-status",
-         "acct-settings", "acct-security", "edit"].includes(btn.dataset.action))
+         "acct-settings", "acct-security", "edit", "clear-profile"].includes(btn.dataset.action))
       document.getElementById("detailModal").close();
     const { action, name } = btn.dataset;
     const a = accounts.find((x) => x.name === name);
@@ -1255,15 +1194,19 @@ document.addEventListener("click", async (ev) => {
       toast("Grupo " + name + " excluído");
     } else if (a && action === "fav") {
       a.fav = !a.fav; await persist(); render();
+      if (btn.closest("#detailModal")) openAccountDetail(a);
     } else if (a && action === "remove") {
-      if (!confirm(`Remover ${a.name} do organizador? (não apaga a conta do Roblox)`)) return;
-      accounts = accounts.filter((x) => x.name !== name);
-      if (lastAccount === name) { lastAccount = null; persistState(); }
-      await persist(); render(); renderGroups();
-      toast(name + " removida");
+      await removeAccount(a);
+    } else if (a && action === "public-profile") {
+      if (!/^\d+$/.test(a.id)) return toast("Sem user ID salvo pra abrir o perfil público", true);
+      if (!isTauri) return toast("Protótipo: abriria o perfil público de " + a.name);
+      try { await invoke("open_link", { url: "https://www.roblox.com/users/" + a.id + "/profile" }); }
+      catch (e) { toast("Não consegui abrir: " + errText(e), true); }
     } else if (a && action === "refresh") {
+      const inDetail = !!btn.closest("#detailModal");
       btn.textContent = "…";
       await refreshAvatar(a);
+      if (inDetail && document.getElementById("detailModal").open) openAccountDetail(a);
     } else if (a && action === "detail") openAccountDetail(a);
     else if (a && action === "launch") openPlayModal(a);
     else if (a && action === "fav-public") await openPublicFavorites(a);
@@ -1321,6 +1264,7 @@ document.addEventListener("click", async (ev) => {
       toast(a.profileReady
         ? a.name + ": perfil marcado como pronto 🟢"
         : a.name + ": marcação de login removida");
+      if (btn.closest("#detailModal")) openAccountDetail(a);
     } else if (action === "play-in-profile") {
       const acc = accounts.find((x) => x.name === btn.dataset.account);
       const g = games.find((x) => x.placeId === placeId);
@@ -1382,20 +1326,12 @@ document.getElementById("confirmAdd").onclick = async (ev) => {
   const group = document.getElementById("newGroup").value;
   const papel = document.getElementById("newRole").value;
   const notes = document.getElementById("newNotes").value.trim() || null;
-  if (editingName) {
-    const a = accounts.find((x) => x.name === editingName);
-    if (a) Object.assign(a, { group, papel, notes });
-    editingName = null;
-    await persist();
-    document.getElementById("modal").close();
-    render(); renderGroups();
-    return toast("Conta atualizada");
-  }
   const name = document.getElementById("newUser").value.trim();
   if (!name) return toast("Digita um username primeiro", true);
   if (accounts.some((a) => a.name.toLowerCase() === name.toLowerCase()))
     return toast("Essa conta já está na lista", true);
-  const a = { name, id: "—", group, papel, notes, running: false, lastUsed: null };
+  const a = { name, id: "—", group, papel, notes, alias: null,
+    addedAt: new Date().toISOString(), running: false, lastUsed: null };
   ev.target.disabled = true;
   if (isTauri) {
     try { await resolveInto(a); }
@@ -1424,6 +1360,38 @@ document.getElementById("confirmAdd").onclick = async (ev) => {
   };
   openModal("addedModal");
 };
+document.getElementById("confirmEdit").onclick = async () => {
+  const a = accounts.find((x) => x.name === editingName);
+  if (!a) return;
+  const alias = document.getElementById("editAlias").value.trim() || null;
+  if (alias && alias.length > 40) return toast("Alias longo demais (máx. 40)", true);
+  Object.assign(a, {
+    alias,
+    notes: document.getElementById("editNotes").value.trim() || null,
+    group: document.getElementById("editGroup").value,
+    papel: document.getElementById("editRole").value,
+  });
+  editingName = null;
+  await persist();
+  document.getElementById("editModal").close();
+  render(); renderGroups();
+  toast("Conta atualizada");
+};
+document.getElementById("editChangePassword").onclick = async () => {
+  const a = accounts.find((x) => x.name === editingName);
+  if (!a) return;
+  document.getElementById("editModal").close();
+  toast("Abrindo a segurança oficial no perfil de " + a.name + " — a troca é lá, nunca neste app");
+  await openAccountBrowser(a, "security");
+};
+document.getElementById("editRemove").onclick = async () => {
+  const a = accounts.find((x) => x.name === editingName);
+  if (!a) return;
+  if (await removeAccount(a)) {
+    editingName = null;
+    document.getElementById("editModal").close();
+  }
+};
 document.getElementById("importUsers").onclick = (ev) => {
   fillGroupSelects();
   openModal("importModal", ev);
@@ -1441,7 +1409,8 @@ document.getElementById("confirmImport").onclick = async (ev) => {
         accounts.some((a) => a.name.toLowerCase() === name.toLowerCase())) {
       skipped++; continue;
     }
-    const a = { name, id: "—", group, papel, notes: null, running: false, lastUsed: null };
+    const a = { name, id: "—", group, papel, notes: null, alias: null,
+      addedAt: new Date().toISOString(), running: false, lastUsed: null };
     if (isTauri) {
       try { await resolveInto(a); } catch { /* entra sem avatar */ }
       await new Promise((r) => setTimeout(r, 450));
@@ -1666,7 +1635,16 @@ function applySettings() {
   document.getElementById("browserChoice").value = settings.browser;
 }
 document.getElementById("search").oninput = () => render();
-document.getElementById("placeSearch").addEventListener("input", renderGames);
+document.getElementById("placeSearch").addEventListener("input", (e) => {
+  // Sem re-render a cada tecla: só reseta uma vez quando o texto
+  // muda depois de uma busca já feita.
+  if (gameSearchStatus !== "idle" && e.target.value.trim() !== gameSearchQuery) {
+    gameSearchStatus = "idle";
+    gameSearchQuery = "";
+    searchResults = [];
+    renderGames();
+  }
+});
 document.getElementById("groupFilter").onchange = () => { renderFilterChips(); render(); };
 document.getElementById("sortBy").onchange = () => render();
 document.querySelectorAll("#nav button").forEach((b) => {

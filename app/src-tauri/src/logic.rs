@@ -19,7 +19,7 @@ const MAX_ACCOUNTS: usize = 500;
 pub(crate) const MAX_BACKUP_BYTES: usize = 5 * 1024 * 1024;
 pub(crate) const MAX_ACCOUNTS_FILE_BYTES: u64 = 5 * 1024 * 1024;
 const MAX_PASSWORD_CHARS: usize = 1024;
-pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.6.1 (organizador local de contas)";
+pub(crate) const USER_AGENT: &str = "RobloxAccountManager/0.6.2 (organizador local de contas)";
 // Argon2id dos backups novos (v2): 64 MiB, 3 iterações, 1 lane —
 // acima do mínimo OWASP (19 MiB/2). Os parâmetros vão gravados no
 // arquivo; backups v1 (default da crate) continuam abrindo.
@@ -41,6 +41,13 @@ pub struct Account {
     pub last_used: Option<String>,
     #[serde(default)]
     pub notes: Option<String>,
+    /// Nome personalizado local mostrado no card em vez do
+    /// display name. Só organização — não muda nada no Roblox.
+    #[serde(default)]
+    pub alias: Option<String>,
+    /// Quando a conta entrou no organizador (ISO, registro local).
+    #[serde(default)]
+    pub added_at: Option<String>,
     /// Papel da conta no esquema do usuário (ex.: "Jogando · este PC",
     /// "AFK · celular"). Só organização local.
     #[serde(default)]
@@ -346,6 +353,8 @@ pub(crate) fn validate_accounts(accounts: Vec<Account>) -> Result<Vec<Account>, 
         }
         check_len(&a.display_name, 60, "display_name")?;
         check_len(&a.notes, 500, "notes")?;
+        check_len(&a.alias, 40, "alias")?;
+        check_len(&a.added_at, 40, "added_at")?;
         check_len(&a.role, 60, "role")?;
         check_len(&a.device, 60, "device")?;
         check_len(&a.last_used, 40, "last_used")?;
@@ -970,6 +979,8 @@ mod tests {
             favorite: false,
             last_used: None,
             notes: None,
+            alias: None,
+            added_at: None,
             role: Some("Jogando · este PC".into()),
             device: None,
             avatar_url: Some("https://tr.rbxcdn.com/abc/150/150/Image/Png".into()),
@@ -1501,5 +1512,19 @@ mod tests {
         // JSON inesperado vira lista vazia, nunca panic.
         assert!(parse_trending_games(&serde_json::json!({})).is_empty());
         assert!(parse_trending_games(&serde_json::json!({"sorts": "x"})).is_empty());
+    }
+
+    #[test]
+    fn alias_and_added_at_validated_and_optional() {
+        // Conta antiga sem os campos continua abrindo (serde default).
+        let old = r#"[{"username":"conta_um","group":"Principal"}]"#;
+        let parsed = parse_accounts(old).unwrap();
+        assert!(parsed[0].alias.is_none() && parsed[0].added_at.is_none());
+        let mut a = account("conta_um");
+        a.alias = Some("Sonin".into());
+        a.added_at = Some("2026-12-17T00:00:00.000Z".into());
+        assert!(validate_accounts(vec![a.clone()]).is_ok());
+        a.alias = Some("x".repeat(41));
+        assert!(validate_accounts(vec![a]).is_err());
     }
 }

@@ -530,3 +530,57 @@ button:disabled{filter:saturate(.6)}
   .empty-state{min-height:260px}
   #accentRow{display:flex;gap:6px}
 }
+
+/* --- v0.6.2: cards estilo prints (avatar grande, 3 ícones, Jogar) --- */
+.card{text-align:center;display:flex;flex-direction:column;align-items:stretch}
+.card .avatar{margin:2px auto 12px;width:84px;height:84px}
+.card .avatar img{width:84px;height:84px}
+.card h3{font-size:17px}
+.card .card-id{color:var(--muted);font-size:12.5px;margin:3px 0 10px}
+.card .stats{justify-content:center;margin:0 0 10px}
+.card-tags{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-bottom:10px}
+.card-tags .tag{margin:0}
+.card .icon-row{gap:8px;margin-bottom:10px}
+.card .icon-btn{min-height:44px;font-size:17px;border-radius:11px}
+.card .danger-icon:hover{color:var(--red);border-color:color-mix(in srgb,var(--red) 55%,var(--line))}
+.card .launch{margin-top:auto;min-height:52px;font-size:15.5px;border-radius:13px}
+.card .browser-btn{margin-top:8px}
+.add{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+body.compact .card .avatar,body.compact .card .avatar img{width:56px;height:56px}
+body.compact .card .icon-btn{min-height:38px;font-size:15px}
+body.compact .card .launch{min-height:44px}
+/* Cascata de entrada sem inline: atraso por posição no grid. */
+.card.enter{animation-delay:0ms}
+.grid>.card.enter:nth-child(2){animation-delay:45ms}
+.grid>.card.enter:nth-child(3){animation-delay:90ms}
+.grid>.card.enter:nth-child(4){animation-delay:135ms}
+.grid>.card.enter:nth-child(5){animation-delay:180ms}
+.grid>.card.enter:nth-child(6){animation-delay:225ms}
+.grid>.card.enter:nth-child(7){animation-delay:270ms}
+.grid>.card.enter:nth-child(8){animation-delay:315ms}
+.grid>.card.enter:nth-child(9){animation-delay:360ms}
+.grid>.card.enter:nth-child(10){animation-delay:405ms}
+.grid>.card.enter:nth-child(11){animation-delay:450ms}
+.grid>.card.enter:nth-child(n+12){animation-delay:495ms}
+/* Cores de avatar sem repetição. */
+.avatar-color-0{background:#e8d5ae!important}
+.avatar-color-1{background:#c9a86a!important}
+/* Modal de informações estilo print: grade de campos + ações em lista. */
+#detailModal{width:min(540px,94vw)}
+.info-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.info-cell{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.045);border-radius:12px;padding:12px 14px;min-width:0}
+.info-cell small{display:block;color:var(--muted);font-size:10.5px;letter-spacing:.1em;margin-bottom:4px}
+.info-cell b{font-size:14.5px;font-weight:600;overflow-wrap:anywhere}
+.info-actions{display:flex;flex-direction:column;gap:8px}
+.info-action{all:unset;box-sizing:border-box;cursor:pointer;width:100%;text-align:left;background:rgba(255,255,255,.045);border:1px solid rgba(255,255,255,.05);border-radius:12px;padding:13px 16px;font-size:14px;color:var(--text)}
+.info-action:hover{background:rgba(255,255,255,.08);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.info-action:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+/* Modal editar estilo print. */
+.edit-head{display:flex;gap:14px;align-items:center;margin:6px 0 4px}
+.edit-head .avatar{margin:0;flex:0 0 auto;width:56px;height:56px;font-size:22px}
+.edit-head .avatar img{width:56px;height:56px}
+.edit-head h4{font-size:17px}
+.edit-head p{margin:2px 0 0}
+.danger-btn{background:rgba(224,138,122,.14);color:var(--red);font-weight:700;border:1px solid color-mix(in srgb,var(--red) 45%,transparent);border-radius:11px}
+.danger-btn:hover{background:rgba(224,138,122,.22)}
+@media (max-width:560px){.info-grid{grid-template-columns:1fr}}

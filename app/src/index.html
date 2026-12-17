@@ -9,7 +9,7 @@
 <body>
 <aside class="app-sidebar" aria-label="Navegação principal">
   <h1>Roblox</h1>
-  <div class="ver">Account Manager · v0.6.1</div>
+  <div class="ver">Account Manager · v0.6.2</div>
   <nav id="nav" aria-label="Seções do aplicativo">
     <button type="button" data-view="accounts" aria-controls="view-accounts" class="active" aria-current="page"><span aria-hidden="true">👤</span>&nbsp; Contas</button>
     <button type="button" data-view="groups" aria-controls="view-groups"><span aria-hidden="true">👥</span>&nbsp; Grupos</button>
@@ -146,7 +146,7 @@
     </div></div>
 
     <div class="section"><h4>Sobre e privacidade</h4><div class="panel">
-      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.6.1</b>
+      <div class="opt"><div class="txt"><b>Organizador local de contas · v0.6.2</b>
         <small>App pessoal, sem afiliação com a Roblox Corporation. Teus dados ficam só neste PC: nenhum servidor, nenhuma telemetria, nenhum cookie. A única rede é consultar as APIs públicas oficiais do Roblox pra buscar avatar/skin e display name pelo username. Sem senha do Roblox e sem cookie de sessão — cada conta loga na página oficial dentro do perfil de navegador dela, e a sessão fica guardada pelo navegador. O app nunca lê essa sessão; respeita os Termos de Uso do Roblox.</small></div></div>
       <div class="opt"><div class="txt"><b>Portabilidade dos teus dados</b>
         <small>Exporta tudo num arquivo teu pelo backup criptografado acima e importa onde quiser. O arquivo é teu, a senha é tua, nada passa por servidor. Perfis de navegador e sessões nunca entram no backup.</small></div></div>
@@ -204,9 +204,33 @@
 </dialog>
 
 <dialog id="detailModal">
-  <h3 id="detailTitle">Detalhes da conta</h3>
+  <h3 id="detailTitle">Informações da conta</h3>
   <div id="detailBody"></div>
   <button class="cancel" data-close="detailModal">Fechar</button>
+</dialog>
+
+
+<dialog id="editModal">
+  <h3>Editar conta</h3>
+  <p>Gerencia os detalhes locais e a segurança desta conta.</p>
+  <div class="edit-head" id="editHead"></div>
+  <label for="editAlias">Alias</label>
+  <input id="editAlias" maxlength="40" placeholder="Nome personalizado (opcional)" autocomplete="off">
+  <p class="note">Nome personalizado mostrado no card em vez do display name. Só vale neste app.</p>
+  <label for="editNotes">Descrição</label>
+  <textarea id="editNotes" rows="3" maxlength="500" placeholder="Nota pessoal..."></textarea>
+  <label for="editGroup">Grupo</label>
+  <select id="editGroup"></select>
+  <label for="editRole">Papel / aparelho</label>
+  <select id="editRole">
+    <option>Jogando · este PC</option><option>AFK · celular</option>
+    <option>AFK · outro aparelho</option><option>Storage</option><option>Reserva</option>
+  </select>
+  <button class="submit" id="confirmEdit">Salvar alterações</button>
+  <button class="cancel" id="editChangePassword">🔑 Trocar senha (página oficial)</button>
+  <p class="note">A troca de senha acontece na página oficial de segurança do Roblox, dentro do perfil desta conta — nunca dentro deste app.</p>
+  <button class="cancel danger-btn" id="editRemove">🗑 Remover conta do organizador</button>
+  <button class="cancel" data-close="editModal">Cancelar</button>
 </dialog>
 
 <dialog id="importModal">

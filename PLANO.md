@@ -226,6 +226,10 @@ vazio rejeitado no Rust. Limites mantidos: sem senha/cookie/sessão,
 sem multi-instância, sem login automático, sem cap de RAM, sem
 presença/rastreamento.
 
+## v0.6.2 (2026-12-17)
+
+Interface no estilo dos prints que o Kaio mandou: cards grandes centrados, ícones info/editar/excluir com tooltip, modal de informações com grade de campos e ações em lista, modal editar com alias persistido (validado no Rust) e adicionada em. Correções: cascata dos cards, cores de avatar, versão exibida e busca de jogo sem re-render a cada tecla. Código do Kaio (multi_instance) intacto.
+
 ## v0.6.1 (2026-12-16)
 
 Leva sobre a base com os commits próprios do Kaio (módulo dele
