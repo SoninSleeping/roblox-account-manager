@@ -8,6 +8,7 @@
 // dos dados do manager. Sem senha do Roblox, sem cookie de sessão,
 
 mod logic;
+mod multi_instance;
 
 use logic::{
     account_profile_rel_path, browser_destination, browser_profile_dir, decrypt_backup,
