@@ -26,8 +26,7 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::ptr;
     use winapi::um::handleapi::CloseHandle;
-    use winapi::um::synchapi::CreateMutexW;
-    use winapi::um::winbase::ReleaseMutex;
+    use winapi::um::synchapi::{CreateMutexW, ReleaseMutex};
     use winapi::um::winnt::HANDLE;
 
     pub struct SingletonGuard {
@@ -52,9 +51,7 @@ mod imp {
                 .collect();
 
             // initial owner = 1: já saímos segurando o mutex.
-            let handle = unsafe {
-                CreateMutexW(ptr::null_mut(), 1, wide.as_ptr())
-            };
+            let handle = unsafe { CreateMutexW(ptr::null_mut(), 1, wide.as_ptr()) };
 
             if handle.is_null() {
                 return Err(format!(
