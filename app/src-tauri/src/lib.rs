@@ -1464,7 +1464,7 @@ pub fn run() {
             multi_instance::enable_multi_instance_cmd,
             multi_instance::disable_multi_instance_cmd,
             multi_instance::multi_instance_status,
-            multi_instance::multi_instance_has_roblox_runnin
+            multi_instance::multi_instance_has_roblox_running
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar o Tauri");
