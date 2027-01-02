@@ -39,7 +39,7 @@ jobs:
           (npm install && npm run tauri build -- --no-bundle) 2>&1 | tee ../build.log
 
       - name: Upload exe
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: roblox-account-manager-windows
           path: app/src-tauri/target/release/*.exe
