@@ -26,7 +26,7 @@ ureq = { version = "2", default-features = false, features = ["json", "tls"] }
 # Parser oficial de URL pra whitelist (avatar CDN + abrir Roblox).
 url = "2"
 # Backup criptografado: Argon2id + XChaCha20-Poly1305.
-argon2 = "0.5"
+argon2 = "0.6"
 chacha20poly1305 = "0.10"
 # CSPRNG direto do sistema (salt/nonce), sem a crate rand inteira.
 getrandom = "0.2"
